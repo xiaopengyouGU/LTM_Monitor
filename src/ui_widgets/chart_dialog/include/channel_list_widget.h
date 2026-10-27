@@ -5,9 +5,15 @@
 
 class QColor;       // 前向声明
 
+#if defined(CHART_DIALOG_LIBRARY)
+#  define CHART_DIALOG_EXPORT Q_DECL_EXPORT
+#else
+#  define CHART_DIALOG_EXPORT Q_DECL_IMPORT
+#endif
+
 // 通道列表控件：一行 = 曲线颜色 + 通道名 + 实际值 + 可见性
 // 行由外部动态增删；颜色可点击修改，名字可编辑，可见性可勾选。
-class ChannelListWidget : public QListWidget
+class CHART_DIALOG_EXPORT ChannelListWidget : public QListWidget
 {
     Q_OBJECT
 public:
@@ -23,6 +29,8 @@ public:
     void setChannelColor(int channel, const QColor& color);
     void setChannelValue(int channel, double value, bool valid); // 实际值列（valid=false 显示 "-"）
     void setChannelVisible(int channel, bool visible);
+    QString channelName(int channel) const;
+    QColor channelColor(int channel) const;
     bool isChannelVisible(int channel) const;
 
 signals:

@@ -44,6 +44,8 @@ public:
     void setChannelColor(int channel, const QColor &color);
     void setChannelValue(int channel, double value, bool valid);
     void setChannelVisible(int channel, bool visible);
+    QString channelName(int channel) const;
+    QColor channelColor(int channel) const;
     bool isChannelVisible(int channel) const;
 
     ChannelListWidget *w = nullptr;
@@ -182,6 +184,20 @@ bool ChannelListWidget::Private::isChannelVisible(int channel) const
     return chk && chk->isChecked();
 }
 
+QString ChannelListWidget::Private::channelName(int channel) const
+{
+    QListWidgetItem *item = itemOf(channel);
+    QLineEdit *edit = item ? w->itemWidget(item)->findChild<QLineEdit *>(kNameEdit) : nullptr;
+    return edit ? edit->text() : QString();
+}
+
+QColor ChannelListWidget::Private::channelColor(int channel) const
+{
+    QListWidgetItem *item = itemOf(channel);
+    QToolButton *btn = item ? w->itemWidget(item)->findChild<QToolButton *>(kColorBtn) : nullptr;
+    return btn ? btn->property("color").value<QColor>() : QColor();
+}
+
 // ============================================================
 // 公共接口：委托给私有实现
 // ============================================================
@@ -209,4 +225,6 @@ void ChannelListWidget::setChannelName(int channel, const QString &name)  { pimp
 void ChannelListWidget::setChannelColor(int channel, const QColor &color) { pimpl->setChannelColor(channel, color); }
 void ChannelListWidget::setChannelValue(int channel, double value, bool valid) { pimpl->setChannelValue(channel, value, valid); }
 void ChannelListWidget::setChannelVisible(int channel, bool visible)      { pimpl->setChannelVisible(channel, visible); }
+QString ChannelListWidget::channelName(int channel) const                { return pimpl->channelName(channel); }
+QColor ChannelListWidget::channelColor(int channel) const                { return pimpl->channelColor(channel); }
 bool ChannelListWidget::isChannelVisible(int channel) const             { return pimpl->isChannelVisible(channel); }

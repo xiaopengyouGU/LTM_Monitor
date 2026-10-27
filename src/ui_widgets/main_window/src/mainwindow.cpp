@@ -18,10 +18,13 @@
 #include "update_checker.h"
 #include "ltm_protocol.h"
 #include "modbus_master.h"
+#include "plugin_host.h"
 
 #include <cstring>
+#include <QCoreApplication>
 #include <QThread>
 #include <QMessageBox>
+#include <QMenu>
 #include <QStackedLayout>
 #include <QFileDialog>
 #include <QInputDialog>
@@ -29,6 +32,8 @@
 #include <QProcess>
 #include <QTimer>
 #include <QApplication>
+#include <QDir>
+#include <QFileInfo>
 #include <QPushButton>
 
 #define LOG_DEBUG(msg)  {if(record_manager) record_manager->logDebug(msg);}
@@ -53,6 +58,7 @@ public:
     void buildUI_SerialWidgets();
     void buildUI_Canfd();
     void buildUI_Ethernet();
+    void buildPlugins();
     void buildRecord();
     void buildChart();
     void build_DataHub();
@@ -125,6 +131,8 @@ public:
     qint64           m_canfdDropLastShowMs = 0;  // CANFD 丢帧显示节流时刻
     UpdateChecker   *m_updateChecker = nullptr;  // 在线更新检查（启动自动查一次 + 菜单手动查）
     bool             m_checkByUser   = false;    // 本次检查是否由用户点击触发
+    PluginHost       *plugin_host    = nullptr;
+    QMenu            *plugin_menu    = nullptr;
 };
 
 MainWindow::Private::~Private()
@@ -136,6 +144,8 @@ MainWindow::Private::~Private()
     }
     delete data_hub;
     delete modbus_master;
+    if (plugin_host)
+        plugin_host->releaseAll();
     delete ui;
 }
 
@@ -157,6 +167,7 @@ void MainWindow::Private::build()
     buildUI_SerialWidgets();            // 串口调试面板 + 控制台（独立组件）
     buildUI_Canfd();                    // CAN-FD 界面配置
     buildUI_Ethernet();                 // 网口界面配置
+    buildPlugins();
     build_DataHub();                    // 最后创建 数据中转站
     buildUI_Others();
 }
@@ -253,6 +264,45 @@ void MainWindow::Private::buildUI_Ethernet()
     setLabelColor(ui->labOperNet, "gray");
 }
 
+void MainWindow::Private::buildPlugins()
+{
+    plugin_menu = new QMenu(QStringLiteral("插件"), main);
+    plugin_menu->setObjectName(QStringLiteral("pluginMenu"));
+    ui->menubar->insertMenu(ui->menuAbout->menuAction(), plugin_menu);
+
+    plugin_host = new PluginHost(main);
+    const QString pluginDir =
+        QDir(QCoreApplication::applicationDirPath()).filePath("plugins");
+    QString error;
+    plugin_host->scanDirectory(pluginDir, &error);
+    if (!error.isEmpty())
+        LOG_WARN(QStringLiteral("插件加载：%1").arg(error));
+
+    const QList<LtmPluginInfo> plugins = plugin_host->plugins();
+    if (plugins.isEmpty()) {
+        QAction *empty = plugin_menu->addAction(QStringLiteral("未发现插件"));
+        empty->setEnabled(false);
+        return;
+    }
+
+    for (const LtmPluginInfo &info : plugins) {
+        QAction *action = plugin_menu->addAction(info.displayName);
+        action->setIcon(info.icon);
+        const QString pluginId = info.id;
+        connect(action, &QAction::triggered, main, [this, pluginId]() {
+            QString message;
+            QWidget *widget = plugin_host->createWidget(pluginId, &message);
+            if (!widget) {
+                m_status->setInfo(message);
+                return;
+            }
+            widget->show();
+            widget->raise();
+            widget->activateWindow();
+        });
+    }
+}
+
 void MainWindow::Private::buildRecord()                    // 日志与数据库创建
 {
     record_manager = new RecordManager(main);
@@ -284,6 +334,19 @@ void MainWindow::Private::buildChart()
     m_dialog->connectManager(chart_manager, MAX_CHANNEL_SIZE);
     connect(m_dialog, &ChartDialog::viewChanged, main,
             [this](int viewIndex) { m_chartViewIndex = viewIndex; showChartPage(viewIndex); });
+
+    const QString chartConfigPath = ChartDialog::defaultConfigPath();
+    if (QFileInfo::exists(chartConfigPath)) {
+        QString configError;
+        if (!m_dialog->loadConfig(chartConfigPath, &configError))
+            LOG_WARN(QString("图表配置加载失败: ") + configError);
+    }
+    connect(qApp, &QCoreApplication::aboutToQuit, main, [this]() {
+        QString configError;
+        if (!m_dialog->saveConfig(ChartDialog::defaultConfigPath(), &configError))
+            LOG_WARN(QString("图表配置保存失败: ") + configError);
+    });
+
     connect(chart_manager, &ChartManager::exportFinished, main,
             [this](bool success, const QString &msg) { doExportFinished(success, msg); });
     chart_manager->setPeriod(100);                      // 设置图表刷新周期：100ms

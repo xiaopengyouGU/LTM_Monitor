@@ -68,6 +68,8 @@ target_link_libraries(${PROJECT_NAME}   PUBLIC
         canfd_widget
         uds_widget
         status_bar
+        plugin_api
+        plugin_host
         log_analysis
 ) 
 

@@ -5,6 +5,15 @@
 
 #include <cmath>
 #include <QComboBox>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+#include <QSignalBlocker>
 
 // 默认曲线配色：与模块 chart_def.h 目标/实际色一致，循环分配
 static const QList<QColor> kDefaultColors = {
@@ -14,6 +23,10 @@ static const QList<QColor> kDefaultColors = {
     QColor(128, 128, 0), QColor(75, 0, 130), QColor(144, 238, 144),
     QColor(255, 165, 0), QColor(138, 43, 226), QColor(135, 206, 235),
     QColor(255, 127, 80)
+};
+
+static const double kRangeSeconds[] = {
+    5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 900.0, 1800.0
 };
 
 // ============================================================
@@ -38,6 +51,8 @@ public:
     void onRangeChanged(int index);
     void onClearShow();
     void onStopShow();
+    bool saveConfig(const QString &filePath, QString *error) const;
+    bool loadConfig(const QString &filePath, QString *error);
 
     ChartDialog     *dialog = nullptr;
     Ui::ChartDialog *ui = nullptr;
@@ -158,7 +173,6 @@ void ChartDialog::Private::onColorChanged(int index)
 void ChartDialog::Private::onRangeChanged(int index)
 {
     if (!m_manager) return;
-    static const double kRangeSeconds[] = { 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 900.0, 1800.0 };
     if (index < 0 || index >= int(sizeof(kRangeSeconds) / sizeof(kRangeSeconds[0]))) return;
     m_manager->setWindowLen(kRangeSeconds[index]);
 }
@@ -177,12 +191,165 @@ void ChartDialog::Private::onStopShow()
         ui->channelList->setChannelVisible(ch, false);
 }
 
+bool ChartDialog::Private::saveConfig(const QString &filePath, QString *error) const
+{
+    if (!ui || !m_manager) {
+        if (error)
+            *error = QStringLiteral("图表控制器尚未初始化");
+        return false;
+    }
+
+    QJsonObject root;
+    root.insert(QStringLiteral("schemaVersion"), 1);
+    root.insert(QStringLiteral("viewType"), ui->comboView->currentIndex());
+    root.insert(QStringLiteral("timeMode"), ui->comboTime->currentIndex());
+    root.insert(QStringLiteral("background"), ui->comboColor->currentIndex());
+    root.insert(QStringLiteral("rangeIndex"), ui->comboRange->currentIndex());
+
+    QJsonArray channels;
+    for (int ch = 0; ch < m_channelCount; ++ch) {
+        QJsonObject item;
+        item.insert(QStringLiteral("index"), ch);
+        item.insert(QStringLiteral("name"), ui->channelList->channelName(ch));
+        item.insert(QStringLiteral("color"),
+                    ui->channelList->channelColor(ch).name(QColor::HexArgb));
+        item.insert(QStringLiteral("visible"),
+                    ui->channelList->isChannelVisible(ch));
+        channels.append(item);
+    }
+    root.insert(QStringLiteral("channels"), channels);
+
+    const QFileInfo info(filePath);
+    if (!QDir().mkpath(info.absolutePath())) {
+        if (error)
+            *error = QStringLiteral("无法创建配置目录：%1").arg(info.absolutePath());
+        return false;
+    }
+
+    QSaveFile file(filePath);
+    if (!file.open(QIODevice::WriteOnly)) {
+        if (error)
+            *error = file.errorString();
+        return false;
+    }
+    file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+    if (!file.commit()) {
+        if (error)
+            *error = file.errorString();
+        return false;
+    }
+    return true;
+}
+
+bool ChartDialog::Private::loadConfig(const QString &filePath, QString *error)
+{
+    if (!ui || !m_manager) {
+        if (error)
+            *error = QStringLiteral("图表控制器尚未初始化");
+        return false;
+    }
+
+    QFile file(filePath);
+    if (!file.open(QIODevice::ReadOnly)) {
+        if (error)
+            *error = file.errorString();
+        return false;
+    }
+
+    QJsonParseError parseError;
+    const QJsonDocument document =
+        QJsonDocument::fromJson(file.readAll(), &parseError);
+    if (parseError.error != QJsonParseError::NoError
+        || !document.isObject()) {
+        if (error)
+            *error = QStringLiteral("图表配置 JSON 无效：%1")
+                         .arg(parseError.errorString());
+        return false;
+    }
+
+    const QJsonObject root = document.object();
+    auto boundedIndex = [](const QJsonValue &value, int count) {
+        const int index = value.toInt(-1);
+        return index >= 0 && index < count ? index : -1;
+    };
+
+    int viewIndex = boundedIndex(root.value(QStringLiteral("viewType")),
+                                 ui->comboView->count());
+    int timeIndex = boundedIndex(root.value(QStringLiteral("timeMode")),
+                                 ui->comboTime->count());
+    int colorIndex = boundedIndex(root.value(QStringLiteral("background")),
+                                  ui->comboColor->count());
+    int rangeIndex = boundedIndex(root.value(QStringLiteral("rangeIndex")),
+                                  ui->comboRange->count());
+    if (viewIndex < 0)  viewIndex = ui->comboView->currentIndex();
+    if (timeIndex < 0)  timeIndex = ui->comboTime->currentIndex();
+    if (colorIndex < 0) colorIndex = ui->comboColor->currentIndex();
+    if (rangeIndex < 0) rangeIndex = ui->comboRange->currentIndex();
+
+    for (const QJsonValue &value :
+         root.value(QStringLiteral("channels")).toArray()) {
+        const QJsonObject channelObject = value.toObject();
+        const int channel = channelObject.value(QStringLiteral("index")).toInt(-1);
+        if (channel < 0 || channel >= m_channelCount)
+            continue;
+
+        if (channelObject.contains(QStringLiteral("name"))) {
+            ui->channelList->setChannelName(
+                channel, channelObject.value(QStringLiteral("name")).toString());
+        }
+        const QColor color(
+            channelObject.value(QStringLiteral("color")).toString());
+        if (color.isValid())
+            ui->channelList->setChannelColor(channel, color);
+        if (channelObject.contains(QStringLiteral("visible"))) {
+            ui->channelList->setChannelVisible(
+                channel, channelObject.value(QStringLiteral("visible")).toBool());
+        }
+    }
+
+    {
+        const QSignalBlocker blockView(ui->comboView);
+        const QSignalBlocker blockTime(ui->comboTime);
+        const QSignalBlocker blockColor(ui->comboColor);
+        const QSignalBlocker blockRange(ui->comboRange);
+        ui->comboView->setCurrentIndex(viewIndex);
+        ui->comboTime->setCurrentIndex(timeIndex);
+        ui->comboColor->setCurrentIndex(colorIndex);
+        ui->comboRange->setCurrentIndex(rangeIndex);
+    }
+
+    for (int ch = 0; ch < m_channelCount; ++ch) {
+        m_manager->setChannelName(ch, ui->channelList->channelName(ch));
+        m_manager->setChannelColor(ch, ui->channelList->channelColor(ch));
+        m_manager->setChannelVisible(ch, ui->channelList->isChannelVisible(ch));
+    }
+    applyChannelMapping();
+    m_manager->setAbsTime(viewIndex, timeIndex != 0);
+    m_manager->setBackColor(viewIndex, colorIndex);
+    m_manager->setWindowLen(kRangeSeconds[rangeIndex]);
+    emit dialog->viewChanged(viewIndex);
+    return true;
+}
+
 // ============================================================
 // 公共接口：委托给私有实现
 // ============================================================
 ChartDialog::ChartDialog(QWidget *parent) : QDialog(parent), pimpl(new Private(this)) { pimpl->setup(); }
 ChartDialog::~ChartDialog()                                      { delete pimpl; }
 void ChartDialog::connectManager(ChartManager *manager, int channelCount) { pimpl->connectManager(manager, channelCount); }
+QString ChartDialog::defaultConfigPath()
+{
+    return QDir(QCoreApplication::applicationDirPath())
+        .filePath(QStringLiteral("config/chart_dialog.json"));
+}
+bool ChartDialog::saveConfig(const QString &filePath, QString *error) const
+{
+    return pimpl->saveConfig(filePath, error);
+}
+bool ChartDialog::loadConfig(const QString &filePath, QString *error)
+{
+    return pimpl->loadConfig(filePath, error);
+}
 void ChartDialog::do_channelValues(const QList<double> &values)  { pimpl->onChannelValues(values); }
 void ChartDialog::on_comboTime_currentIndexChanged(int index)    { pimpl->onTimeChanged(index); }
 void ChartDialog::on_comboColor_currentIndexChanged(int index)   { pimpl->onColorChanged(index); }

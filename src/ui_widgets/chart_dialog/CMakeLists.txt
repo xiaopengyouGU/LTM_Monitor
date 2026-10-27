@@ -36,3 +36,9 @@ target_link_libraries(${PROJECT_NAME}   PUBLIC
 target_sources(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/img.qrc)
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE CHART_DIALOG_LIBRARY)
+
+option(CHART_DIALOG_BUILD_TESTS "Build ChartDialog persistence test" OFF)
+if(CHART_DIALOG_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

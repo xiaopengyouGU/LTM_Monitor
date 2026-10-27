@@ -30,7 +30,7 @@ if(NOT DEFINED Qt6_DIR)
         endif()
     endforeach()
 endif()
-find_package(Qt6 6.2 REQUIRED COMPONENTS Core Widgets Sql SerialPort Network)
+find_package(Qt6 6.2 REQUIRED COMPONENTS Core Gui Widgets Sql SerialPort Network)
 
 # 启用 CTest：chart 模块自带压力测试（src/modules/chart/tests），
 # 构建后可用 ctest --test-dir build -R tst_chart --output-on-failure 运行
@@ -51,6 +51,7 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY_RELEASE ${CMAKE_BINARY_DIR}/output/Release)
 add_subdirectory(src/modules)
 add_subdirectory(src/components)                  
 add_subdirectory(src/ui_widgets)
+add_subdirectory(plugins)
 add_subdirectory(src/application)
 
 include(GNUInstallDirs)
@@ -78,6 +79,7 @@ set(MODULE_TARGETS
     chart_map
     uds_server
     status_bar
+    plugin_host
     chart_dialog
     log_analysis
     main_window
@@ -96,6 +98,11 @@ foreach(target ${MODULE_TARGETS})
     )
 endforeach()
 
+install(TARGETS image_display
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}/plugins
+    LIBRARY DESTINATION ${CMAKE_INSTALL_BINDIR}/plugins
+)
+
 # 3. 安装每个模块的头文件（直接平铺到 include/ 下，模块间需保证文件名唯一）
 install(DIRECTORY src/modules/chart/include/ DESTINATION include/chart)
 install(DIRECTORY src/modules/serial/include/ DESTINATION include/serial)
@@ -107,6 +114,8 @@ install(DIRECTORY src/components/protocol/include/ DESTINATION include/protocol)
 install(DIRECTORY src/components/chart_map/include/ DESTINATION include/chart_map)
 install(DIRECTORY src/components/uds_server/include/ DESTINATION include/uds_server)
 install(DIRECTORY src/components/status_bar/include/ DESTINATION include/status_bar)
+install(DIRECTORY src/components/plugin_api/include/ DESTINATION include/plugin_api)
+install(DIRECTORY src/components/plugin_host/include/ DESTINATION include/plugin_host)
 install(DIRECTORY src/ui_widgets/log_analysis/include/ DESTINATION include/log_analysis)
 install(DIRECTORY src/ui_widgets/uds_widget/include/ DESTINATION include/uds_widget)
 install(DIRECTORY src/ui_widgets/main_window/include/ DESTINATION include/main_window)

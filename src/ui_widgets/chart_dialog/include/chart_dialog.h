@@ -3,6 +3,7 @@
 
 #include <QDialog>
 #include <QList>
+#include <QString>
 
 #if defined(CHART_DIALOG_LIBRARY)
 #  define CHART_DIALOG_EXPORT Q_DECL_EXPORT
@@ -21,6 +22,9 @@ public:
     ~ChartDialog();
 
     void connectManager(ChartManager *manager, int channelCount);   // 绑定图表管理器与通道数
+    static QString defaultConfigPath();
+    bool saveConfig(const QString &filePath, QString *error = nullptr) const;
+    bool loadConfig(const QString &filePath, QString *error = nullptr);
 
 signals:
     void viewChanged(int viewIndex);                          // 视图页切换请求

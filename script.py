@@ -9,9 +9,9 @@ import argparse
 # 项目配置
 PROJECT_NAME = "LTM_Monitor"                           #可执行文件名
 QT_PREFIX_PATH = "D:/Qt/6.5.11/mingw_64"           #Qt文件路径
-INSTALL_DIR = "D:/LTM_Project"                     #软件安装目录
+INSTALL_DIR = os.environ.get("LTM_INSTALL_DIR", "D:/LTM_Project")
 QT_BIN_PATH = os.path.join(QT_PREFIX_PATH, "bin")
-BUILD_DIR = "build"                                 
+BUILD_DIR = os.environ.get("LTM_BUILD_DIR", "build")
 
 def run_cmake_configure(build_type="Debug"):
     compile_cmd = [
@@ -73,6 +73,8 @@ def run_install():
         "Qt6Core.dll",
         "Qt6Gui.dll",
         "Qt6Widgets.dll",
+        "Qt6Network.dll",
+        "Qt6Svg.dll",
         "Qt6Concurrent.dll",
         "Qt6SerialPort.dll",
         "Qt6Sql.dll",
@@ -86,16 +88,31 @@ def run_install():
             shutil.copy2(src, bin_dir)
             print(f"  复制: {dll}")
         else:
-            print(f"  ⚠️ 跳过（不存在）: {dll}")
+            print(f"  跳过（不存在）: {dll}")
+
+    # zlgcan.dll 依赖 MSVC 运行库。
+    system32 = os.path.join(os.environ.get("SystemRoot", "C:/Windows"), "System32")
+    for dll in ["MSVCP140.dll", "VCRUNTIME140.dll", "VCRUNTIME140_1.dll"]:
+        src = os.path.join(system32, dll)
+        if os.path.exists(src):
+            shutil.copy2(src, bin_dir)
+            print(f"  复制 MSVC 运行库: {dll}")
     
-    # 复制 platforms 插件（必须）
-    platforms_src = os.path.join(QT_BIN_PATH, "platforms")
-    platforms_dst = os.path.join(bin_dir, "platforms")
-    if os.path.exists(platforms_src):
-        shutil.copytree(platforms_src, platforms_dst, dirs_exist_ok=True)
-        print("✅ 复制 platforms 插件")
+    # 复制 Qt 插件到前缀目录，qt.conf 的 Prefix=.. 指向这里。
+    qt_plugins = os.path.join(QT_PREFIX_PATH, "plugins")
+    install_plugins = os.path.join(INSTALL_DIR, "plugins")
+    for kind in [
+        "generic", "iconengines", "imageformats", "networkinformation",
+        "platforms", "styles", "tls"
+    ]:
+        src = os.path.join(qt_plugins, kind)
+        if not os.path.isdir(src):
+            continue
+        dst = os.path.join(install_plugins, kind)
+        shutil.copytree(src, dst, dirs_exist_ok=True)
+        print(f"  复制插件类型: {kind}")
     
-    print(f"✅ 安装成功！程序位置: {os.path.join(bin_dir, f'{PROJECT_NAME}.exe')}")
+    print(f"安装成功！程序位置: {os.path.join(bin_dir, f'{PROJECT_NAME}.exe')}")
     return True
 
 def clean_build():
@@ -149,7 +166,7 @@ def main():
     elif install_needed:
         run_install()
     elif build_only:
-        print("✅ 构建完成 (Debug)")
+        print("构建完成 (Debug)")
     # 其他情况已被互斥组覆盖
 
 if __name__ == "__main__":
