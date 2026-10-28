@@ -223,6 +223,11 @@ void DataHub::sendStart()                          { sendLtm(Data_CMD_Start, QBy
 void DataHub::sendStop()                           { sendLtm(Data_CMD_Stop, QByteArray()); }
 void DataHub::sendReset()                          { sendLtm(Data_CMD_Reset, QByteArray()); }
 void DataHub::sendText(const QByteArray &data)     { sendLtm(Data_CMD_Text, data); }
+void DataHub::sendTarget(const QByteArray &data)   { sendLtm(Data_Target, data); }
+void DataHub::sendPidParameters(const QByteArray &data)
+{ sendLtm(Data_CMD_Set_PID, data); }
+void DataHub::sendPidPeriod(const QByteArray &data)
+{ sendLtm(Data_CMD_Set_Period, data); }
 void DataHub::startPeriodSendText(const QByteArray &data, int intervalMs)
 {
     runInHubThread(this, [this, data, intervalMs]() {

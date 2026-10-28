@@ -5,7 +5,6 @@
 #include <QByteArray>
 
 class SerialManager;
-class DataHub;
 class StatusBar;
 
 // 串口控制台（原 MainWindow terminal GroupBox）：

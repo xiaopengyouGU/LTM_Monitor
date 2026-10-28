@@ -5,7 +5,7 @@
 
 class SerialManager;
 class StatusBar;
-class DataHub;
+class IDataHubService;
 
 // PID 调试面板（原 MainWindow pidConfig 页）：
 // 通道选择 / 目标值 / PID 参数 / 周期发送；实际值由 DataHub 经 setValue 直写内部数组。
@@ -18,7 +18,7 @@ public:
     ~PidWidget();
 
     void connectManager(SerialManager *manager);   // 直连串口管理器（发送 PID 指令）
-    void connectHub(DataHub *hub);                 // 路由发送：串口优先，否则 CAN-FD
+    void connectHub(IDataHubService *hub);         // 路由发送：串口优先，否则 CAN-FD
     void setStatusBar(StatusBar *bar);             // 直连状态栏
     void setValue(int ch, float value);            // 强写实际值（DataHub 直调，越界忽略）
     void refreshDisplay();                         // 刷新界面

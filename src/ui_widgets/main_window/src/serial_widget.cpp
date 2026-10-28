@@ -3,7 +3,7 @@
 
 #include "serial.h"
 #include "ltm_protocol.h"
-#include "data_hub.h"
+#include "i_data_hub_service.h"
 #include "console_widget.h"
 #include "status_bar.h"
 
@@ -37,7 +37,7 @@ public:
     SerialWidget  *q = nullptr;
     Ui::SerialWidget *ui = nullptr;
     SerialManager *m_manager = nullptr;
-    DataHub       *m_hub = nullptr;      // 发送路由（可空）
+    IDataHubService *m_hub = nullptr;    // 发送路由（可空）
     ConsoleWidget *m_console = nullptr;
     StatusBar     *m_bar     = nullptr;
     QByteArray     m_fileData;
@@ -67,7 +67,7 @@ void SerialWidget::Private::sendText(const QByteArray &data)
         setInfo("Modbus 模式下不支持 ‘发送指令’ 接口！");
         return;
     } 
-    if (m_hub) m_hub->sendLtm(Data_CMD_Text, data);     // 该接口同时支持普通串口和LTM，内部自动判断
+    if (m_hub) m_hub->sendText(data);                   // 服务内部根据协议模式完成路由
     if (ui->chkSendPeriod->isChecked() && m_hub)
         m_hub->startPeriodSendText(data, ui->spinSendPeriod->value());
 }
@@ -211,7 +211,7 @@ SerialWidget::~SerialWidget()
 }
 
 void SerialWidget::connectManager(SerialManager *manager) { pimpl->m_manager = manager; }
-void SerialWidget::connectHub(DataHub *hub)             { pimpl->m_hub = hub; }
+void SerialWidget::connectHub(IDataHubService *hub)     { pimpl->m_hub = hub; }
 void SerialWidget::setConsole(ConsoleWidget *console)     { pimpl->m_console = console; }
 void SerialWidget::setStatusBar(StatusBar *bar)           { pimpl->m_bar = bar; }
 void SerialWidget::setProtocol(int index)                 { pimpl->setProtocol(index); }

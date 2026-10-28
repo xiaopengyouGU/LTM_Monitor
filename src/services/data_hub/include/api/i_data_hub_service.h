@@ -15,6 +15,9 @@
 #  define DATA_HUB_EXPORT Q_DECL_IMPORT
 #endif
 
+#define MAX_CHANNEL_SIZE 32
+#define PID_CHANNEL_SIZE 5
+
 // UI 层只依赖这些普通参数，不直接接触具体设备模块的配置结构。
 struct DataHubCanfdConfig
 {
@@ -60,6 +63,9 @@ public slots:
     virtual void sendStop() = 0;
     virtual void sendReset() = 0;
     virtual void sendText(const QByteArray &data) = 0;
+    virtual void sendTarget(const QByteArray &data) = 0;
+    virtual void sendPidParameters(const QByteArray &data) = 0;
+    virtual void sendPidPeriod(const QByteArray &data) = 0;
     virtual void startPeriodSendText(const QByteArray &data, int intervalMs) = 0;
     virtual void stopPeriodSend() = 0;
     virtual void setSerialProtocol(int protocol) = 0;

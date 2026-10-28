@@ -1,5 +1,4 @@
 #include "console_widget.h"
-#include "data_hub.h"
 #include "ltm_protocol.h"
 #include "ui_console_widget.h"
 

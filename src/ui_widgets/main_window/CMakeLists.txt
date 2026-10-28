@@ -61,7 +61,7 @@ target_link_libraries(${PROJECT_NAME}   PRIVATE
         uds_widget
         status_bar
         log_analysis
-        data_hub
+        data_hub_api
 ) 
 
 # 添加资源文件

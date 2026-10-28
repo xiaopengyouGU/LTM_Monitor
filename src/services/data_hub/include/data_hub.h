@@ -6,9 +6,6 @@
 #include "canfd_frame_model.h"
 #include "i_data_hub_service.h"
 
-#define MAX_CHANNEL_SIZE        32    // 上位机最多支持 32 路通道，与 LTM 帧容量一致
-#define PID_CHANNEL_SIZE        5     // PID 面板对应的通道数
-
 class ChartMap;
 class SerialManager;
 class CanfdManager;
@@ -45,6 +42,9 @@ public:
     void sendStop() override;
     void sendReset() override;
     void sendText(const QByteArray &data) override;
+    void sendTarget(const QByteArray &data) override;
+    void sendPidParameters(const QByteArray &data) override;
+    void sendPidPeriod(const QByteArray &data) override;
     void startPeriodSendText(const QByteArray &data, int intervalMs) override;
     void stopPeriodSend() override;
     void setSerialProtocol(int protocol) override;

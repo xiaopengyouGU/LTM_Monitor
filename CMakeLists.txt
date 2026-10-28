@@ -89,6 +89,7 @@ set(MODULE_TARGETS
     chart_map
     uds_server
     status_bar
+    data_hub_api
     data_hub
     api
     chart_workspace
@@ -127,7 +128,8 @@ install(DIRECTORY src/components/protocol/include/ DESTINATION include/protocol)
 install(DIRECTORY src/components/chart_map/include/ DESTINATION include/chart_map)
 install(DIRECTORY src/components/uds_server/include/ DESTINATION include/uds_server)
 install(DIRECTORY src/ui_widgets/status_bar/include/ DESTINATION include/status_bar)
-install(DIRECTORY src/services/data_hub/include/ DESTINATION include/data_hub)
+install(FILES src/services/data_hub/include/data_hub.h DESTINATION include/data_hub)
+install(DIRECTORY src/services/data_hub/include/api/ DESTINATION include/api)
 install(DIRECTORY src/services/api/include/ DESTINATION include/api)
 install(DIRECTORY src/ui_widgets/chart_workspace/include/ DESTINATION include/chart_workspace)
 install(DIRECTORY src/components/plugin/include/ DESTINATION include/plugin)

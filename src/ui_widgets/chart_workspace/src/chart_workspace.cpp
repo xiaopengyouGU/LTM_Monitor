@@ -2,7 +2,6 @@
 
 #include "chart_dialog.h"
 #include "chart_manager.h"
-#include "data_hub.h"
 #include "i_data_hub_service.h"
 
 #include <QCoreApplication>
