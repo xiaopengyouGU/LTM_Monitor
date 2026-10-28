@@ -10,7 +10,8 @@ application
 └── main.cpp            只负责启动 QApplication 和 AppRuntime
 
 services
-└── data_hub            应用级数据与命令服务，依赖 Components / Modules
+├── data_hub            应用级数据与命令服务，依赖 Components / Modules
+└── api                 只读 getData 服务，与图表并列消费 ChannelData
 
 ui_widgets
 ├── MainWindow          表现层：布局、导航、状态展示、发出服务命令
@@ -86,7 +87,7 @@ CanfdWorker ──┘
                          ├→ channelActualChanged → ChartDialog / PidWidget
                          ├→ canfdRowsReceived → CanfdWidget
                          ├→ canfdRawReceived → UdsWidget
-                         └→ 后续 AI getData 服务
+                         └→ ApiManager → getData HTTP → AI
 ```
 
 `ChannelData` 是 ChartManager 模块公开的数据契约。DataHub 生成一批完整的
@@ -104,6 +105,22 @@ CanfdWorker ──┘
 - 文本、启停命令和错误事件
 
 DataHub 不包含 QWidget，不引用 ChartManager，也不了解具体消费者。
+
+## 5.1 API 服务
+
+`ApiManager` 位于 `services/api`，与 DataHub 并列。它通过 DataHub 的
+`channelDataReady` 信号接收同一批 `ChannelData`，再由自己的 Worker 线程维护
+有界批次缓存并提供只读 HTTP 查询：
+
+```text
+GET /api/v1/health
+GET /api/v1/channels
+GET /api/v1/data/latest
+GET /api/v1/data?after_seq=10&limit=100&channels=0,1
+```
+
+默认只监听 `127.0.0.1:8787`。ApiManager 最多拥有一个线程，不读取 QWidget，
+不修改图表或 DataHub 状态。接口详情见 [API.md](API.md)。
 
 ## 6. 图表表现层
 

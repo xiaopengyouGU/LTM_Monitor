@@ -18,6 +18,7 @@ set(APP_RUNTIME_LIBS
     chart_workspace
     log_analysis
     data_hub
+    api
     status_bar
     serial
     canfd

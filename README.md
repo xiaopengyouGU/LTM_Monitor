@@ -57,6 +57,8 @@ CAN-FD 协议映射解析、**IAP/UDS 双通道烧录**、CSV 数据导出与**�
   （表格行在数据线程格式化，UI 零字符串加工）。
 - **在线更新**：更新仓库放在 Gitee 的一个分支，安装包按功能拆成 6 个组件；改一次上位机，客户端
   只拉有变化的组件，索引与包完整性由仓库里的 SHA1 校验。
+- **只读 AI 数据 API**：ApiManager 与图表并列消费 DataHub 的同一批 `ChannelData`，
+  默认通过 `http://127.0.0.1:8787/api/v1/data` 提供游标式增量查询，接口见 [API.md](documents/API.md)。
 
 ## 通讯协议移植
 
@@ -122,7 +124,8 @@ LTM_Monitor/
 │   │   ├── uds_server/        # UDS 升级服务（IAP/UDS 双通道共用）
 │   │   └── plugin/            # 插件接口、宿主与动态加载
 │   ├── services/
-│   │   └── data_hub/          # DataHub 服务实现与 IDataHubService
+│   │   ├── data_hub/          # DataHub 服务实现与 IDataHubService
+│   │   └── api/               # ApiManager、ApiWorker 与只读 getData HTTP 服务
 │   ├── ui_widgets/
 │   │   ├── main_window/       # 表现层主窗口、串口/PID/控制台部件
 │   │   ├── chart_workspace/   # 图表表现层适配器与 IChartWorkspace

@@ -4,6 +4,11 @@ import os
 import shutil
 import argparse
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(errors="replace")
+
 #使用Qt自带的gcc编译器，否则可能出现版本不一致导致的奇怪问题：
 #如：Debug模式下，程序不运行，但是Release模式下程序正常运行
 # 项目配置
@@ -28,6 +33,7 @@ def run_cmake_configure(build_type="Debug", with_tests=False):
         compile_cmd.extend([
             "-DAPP_BUILD_TESTS=ON",
             "-DDATA_HUB_BUILD_TESTS=ON",
+            "-DAPI_BUILD_TESTS=ON",
             "-DCHART_BUILD_TESTS=ON",
             "-DCHART_DIALOG_BUILD_TESTS=ON",
             "-DIMAGE_DISPLAY_BUILD_TESTS=ON",
@@ -83,6 +89,8 @@ def run_install():
         "Qt6Gui.dll",
         "Qt6Widgets.dll",
         "Qt6Network.dll",
+        "Qt6HttpServer.dll",
+        "Qt6WebSockets.dll",
         "Qt6Svg.dll",
         "Qt6Concurrent.dll",
         "Qt6SerialPort.dll",

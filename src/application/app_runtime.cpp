@@ -1,5 +1,6 @@
 #include "app_runtime.h"
 
+#include "api_manager.h"
 #include "canfd_widget.h"
 #include "chart_workspace.h"
 #include "console_widget.h"
@@ -40,6 +41,7 @@ public:
 
     QThread *dataThread = nullptr;
     DataHub *dataHub = nullptr;
+    ApiManager *apiManager = nullptr;
     ModbusMaster *modbusMaster = nullptr;
 
     SerialManager *serialManager = nullptr;
@@ -74,6 +76,7 @@ void AppRuntime::Private::shutdown()
     if (stopped) return;
     stopped = true;
 
+    if (apiManager) apiManager->stop();
     if (serialManager) serialManager->stop();
     if (canfdManager) canfdManager->stop();
     if (ethernetManager) ethernetManager->stop();
@@ -86,10 +89,16 @@ void AppRuntime::Private::shutdown()
 
     delete mainWindow;
     mainWindow = nullptr;
+    delete pluginMenu;
+    pluginMenu = nullptr;
+    delete logAnalysis;
+    logAnalysis = nullptr;
 
     if (pluginHost) pluginHost->releaseAll();
     delete chartWorkspace;
     chartWorkspace = nullptr;
+    delete apiManager;
+    apiManager = nullptr;
     delete dataHub;
     dataHub = nullptr;
     delete modbusMaster;
@@ -107,6 +116,27 @@ void AppRuntime::Private::createDataCore()
     dataThread = new QThread(owner);
     dataHub->moveToThread(dataThread);
     dataHub->setSendChannels(serialManager, canfdManager, ethernetManager);
+    apiManager = new ApiManager({}, owner);
+    // 数据线程直接投递到 API Worker 队列，避免占用 UI 事件队列。
+    connect(dataHub, &IDataHubService::channelDataReady,
+            apiManager, &ApiManager::appendChannelData, Qt::DirectConnection);
+    connect(apiManager, &ApiManager::serverStarted, owner,
+            [this](bool success, const QString &message, quint16 port) {
+                if (!recordManager) return;
+                if (success)
+                    recordManager->logInfo(
+                        QStringLiteral("API listening on 127.0.0.1:%1").arg(port));
+                else
+                    recordManager->logWarn(
+                        QStringLiteral("API start failed: %1").arg(message));
+            });
+    connect(apiManager, &ApiManager::dataDropped, owner,
+            [this](quint64 total) {
+                if (recordManager)
+                    recordManager->logWarn(
+                        QStringLiteral("API ring buffer dropped %1 batches")
+                            .arg(total));
+            });
 
     modbusMaster = new ModbusMaster;
     modbusMaster->moveToThread(dataThread);
@@ -170,6 +200,7 @@ void AppRuntime::Private::createViews()
     canfdWidget = new CanfdWidget;
     udsWidget = new UdsWidget;
     logAnalysis = new LogAnalysis;
+    logAnalysis->close();
 
     serialWidget->connectManager(serialManager);
     serialWidget->connectHub(dataHub);
@@ -219,6 +250,7 @@ void AppRuntime::Private::startWorkers()
     serialManager->start();
     canfdManager->start();
     ethernetManager->start();
+    apiManager->start();
     dataThread->start();
 }
 
@@ -262,8 +294,6 @@ bool AppRuntime::start()
     };
 
     pimpl->mainWindow = new MainWindow(dependencies);
-    pimpl->pluginMenu->setParent(pimpl->mainWindow);
-    pimpl->logAnalysis->setParent(pimpl->mainWindow);
 
     pimpl->startWorkers();
     return true;

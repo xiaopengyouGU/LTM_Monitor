@@ -17,6 +17,7 @@ target_include_directories(tst_app_runtime PRIVATE
 target_link_libraries(tst_app_runtime PRIVATE
     ${APP_RUNTIME_LIBS}
     Qt6::Test
+    Qt6::Network
 )
 
 add_test(NAME tst_app_runtime COMMAND tst_app_runtime)

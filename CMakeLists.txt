@@ -90,6 +90,7 @@ set(MODULE_TARGETS
     uds_server
     status_bar
     data_hub
+    api
     chart_workspace
     plugin_host
     chart_dialog
@@ -127,6 +128,7 @@ install(DIRECTORY src/components/chart_map/include/ DESTINATION include/chart_ma
 install(DIRECTORY src/components/uds_server/include/ DESTINATION include/uds_server)
 install(DIRECTORY src/ui_widgets/status_bar/include/ DESTINATION include/status_bar)
 install(DIRECTORY src/services/data_hub/include/ DESTINATION include/data_hub)
+install(DIRECTORY src/services/api/include/ DESTINATION include/api)
 install(DIRECTORY src/ui_widgets/chart_workspace/include/ DESTINATION include/chart_workspace)
 install(DIRECTORY src/components/plugin/include/ DESTINATION include/plugin)
 install(DIRECTORY src/ui_widgets/log_analysis/include/ DESTINATION include/log_analysis)
