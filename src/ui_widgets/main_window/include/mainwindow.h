@@ -2,6 +2,33 @@
 #define MAINWINDOW_H
 
 #include <QMainWindow>
+#include <functional>
+
+class IDataHubService;
+class IChartWorkspace;
+class StatusBar;
+class SerialWidget;
+class ConsoleWidget;
+class PidWidget;
+class CanfdWidget;
+class UdsWidget;
+class LogAnalysis;
+class QMenu;
+
+struct MainWindowDependencies
+{
+    IDataHubService *dataHub = nullptr;
+    IChartWorkspace *chartWorkspace = nullptr;
+    StatusBar *statusBar = nullptr;
+    SerialWidget *serialWidget = nullptr;
+    ConsoleWidget *consoleWidget = nullptr;
+    PidWidget *pidWidget = nullptr;
+    CanfdWidget *canfdWidget = nullptr;
+    UdsWidget *udsWidget = nullptr;
+    LogAnalysis *logAnalysis = nullptr;
+    QMenu *pluginMenu = nullptr;
+    std::function<void(int, const QString &)> logMessage;
+};
 
 // 主窗口壳：页面容器 + 菜单 + 状态栏 + 组件接线。
 // 槽函数保留在外层（connectSlotsByName 自动连接需要）
@@ -10,7 +37,8 @@ class MainWindow : public QMainWindow
     Q_OBJECT
 
 public:
-    explicit MainWindow(QWidget *parent = nullptr);
+    explicit MainWindow(const MainWindowDependencies &dependencies,
+                        QWidget *parent = nullptr);
     ~MainWindow();
 
 private slots:

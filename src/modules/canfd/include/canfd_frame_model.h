@@ -5,15 +5,9 @@
 #include <QMetaType>
 #include "canfd_def.h"
 
-#if defined(CANFD_WIDGET_LIBRARY)
-#  define CANFD_WIDGET_EXPORT Q_DECL_EXPORT
-#else
-#  define CANFD_WIDGET_EXPORT Q_DECL_IMPORT
-#endif
-
 // 处理后的表格行：由中转站解析生成（格式化在源头做一次），模型直接存储，
 // data() 不用实时格式化，显示零开销。
-struct CANFD_WIDGET_EXPORT CanfdFrameRow
+struct CANFD_EXPORT CanfdFrameRow
 {
     QString sysTime;      // 系统时间（HH:mm:ss.zzz）
     QString devTime;      // 设备时间戳（0x... hex）
@@ -32,7 +26,7 @@ Q_DECLARE_METATYPE(CanfdFrameRow)
 
 // 帧表格模型：环形缓冲存储（预分配固定容量，写入 O(1)，超限自动覆盖最旧）。
 // 缓冲/查表/序号状态全部收敛在 Private（Pimpl）中。
-class CANFD_WIDGET_EXPORT CanfdFrameModel : public QAbstractTableModel
+class CANFD_EXPORT CanfdFrameModel : public QAbstractTableModel
 {
     Q_OBJECT
 public:

@@ -10,12 +10,10 @@ set(CMAKE_AUTOUIC_SEARCH_PATHS ${CMAKE_CURRENT_SOURCE_DIR}/ui)
 # 显式列出源文件，这是开发规范
 set(SOURCES
     src/canfd_widget.cpp
-    src/canfd_frame_model.cpp
 )
 
 set(HEADERS
     include/canfd_widget.h
-    include/canfd_frame_model.h
 )
 
 set(UI_FILES

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.19)
-project(LTM_Project VERSION 1.0.0 LANGUAGES CXX)
+project(LTM_Project VERSION 0.5.0 LANGUAGES CXX)
 
 #使用Qt自带的gcc编译器，否则可能出现版本不一致导致的奇怪问题：
 #如：Debug模式下，程序不运行，但是Release模式下程序正常运行
@@ -32,6 +32,15 @@ if(NOT DEFINED Qt6_DIR)
 endif()
 find_package(Qt6 6.2 REQUIRED COMPONENTS Core Gui Widgets Sql SerialPort Network)
 
+# CTest 统一运行环境：测试不再依赖调用者当前终端的 PATH。
+get_target_property(LTM_QT_CORE_LOCATION Qt6::Core IMPORTED_LOCATION)
+get_filename_component(LTM_QT_BIN_DIR "${LTM_QT_CORE_LOCATION}" DIRECTORY)
+get_filename_component(LTM_QT_PREFIX_DIR "${LTM_QT_BIN_DIR}" DIRECTORY)
+set(LTM_TEST_ENVIRONMENT
+    "PATH=${LTM_QT_BIN_DIR}"
+    "QT_PLUGIN_PATH=${LTM_QT_PREFIX_DIR}/plugins"
+)
+
 # 启用 CTest：chart 模块自带压力测试（src/modules/chart/tests），
 # 构建后可用 ctest --test-dir build -R tst_chart --output-on-failure 运行
 include(CTest)
@@ -49,7 +58,8 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY_RELEASE ${CMAKE_BINARY_DIR}/output/Release)
 
 # 按顺序添加模块子目录
 add_subdirectory(src/modules)
-add_subdirectory(src/components)                  
+add_subdirectory(src/components)
+add_subdirectory(src/services)
 add_subdirectory(src/ui_widgets)
 add_subdirectory(plugins)
 add_subdirectory(src/application)
@@ -79,6 +89,8 @@ set(MODULE_TARGETS
     chart_map
     uds_server
     status_bar
+    data_hub
+    chart_workspace
     plugin_host
     chart_dialog
     log_analysis
@@ -113,7 +125,9 @@ install(DIRECTORY src/components/data_map/include/ DESTINATION include/data_map)
 install(DIRECTORY src/components/protocol/include/ DESTINATION include/protocol)
 install(DIRECTORY src/components/chart_map/include/ DESTINATION include/chart_map)
 install(DIRECTORY src/components/uds_server/include/ DESTINATION include/uds_server)
-install(DIRECTORY src/components/status_bar/include/ DESTINATION include/status_bar)
+install(DIRECTORY src/ui_widgets/status_bar/include/ DESTINATION include/status_bar)
+install(DIRECTORY src/services/data_hub/include/ DESTINATION include/data_hub)
+install(DIRECTORY src/ui_widgets/chart_workspace/include/ DESTINATION include/chart_workspace)
 install(DIRECTORY src/components/plugin/include/ DESTINATION include/plugin)
 install(DIRECTORY src/ui_widgets/log_analysis/include/ DESTINATION include/log_analysis)
 install(DIRECTORY src/ui_widgets/uds_widget/include/ DESTINATION include/uds_widget)

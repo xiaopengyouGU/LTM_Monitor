@@ -132,7 +132,7 @@ void ChartApiTest::fftOfSineWave()
     }
 
     const ChannelData spec = m.computeFFT(0, 1024);
-    QCOMPARE(spec.times.size(), 512);                    // N/2 个频点
+    QCOMPARE(spec.times.size(), 513);                    // 双边谱包含 0 Hz 与 Nyquist
     QCOMPARE(spec.times.size(), spec.values.size());
     for (int i = 1; i < spec.times.size(); ++i)
         QVERIFY2(spec.times[i] > spec.times[i - 1], "频率轴必须严格递增");
@@ -145,7 +145,8 @@ void ChartApiTest::fftOfSineWave()
     // fs/N = 0.9766Hz/bin，50Hz 应落在 bin≈51
     QVERIFY2(qAbs(peak - 51) <= 4,
              qPrintable(QStringLiteral("50Hz 峰值应落在 bin≈51，实际 %1").arg(peak)));
-    QVERIFY(spec.values[peak] > 100.0);                  // 幅度量级 ≈ N/2
+    QVERIFY(spec.values[peak] > 0.9);                    // 单边谱采用窗函数归一化，峰值应接近 1
+    QVERIFY(spec.values[peak] < 1.1);
     QVERIFY(spec.values[0] < spec.values[peak] / 2.0);   // DC 被汉宁窗压住
 }
 

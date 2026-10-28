@@ -13,7 +13,7 @@ INSTALL_DIR = os.environ.get("LTM_INSTALL_DIR", "D:/LTM_Project")
 QT_BIN_PATH = os.path.join(QT_PREFIX_PATH, "bin")
 BUILD_DIR = os.environ.get("LTM_BUILD_DIR", "build")
 
-def run_cmake_configure(build_type="Debug"):
+def run_cmake_configure(build_type="Debug", with_tests=False):
     compile_cmd = [
         "cmake",
         "-G", "MinGW Makefiles",
@@ -24,6 +24,15 @@ def run_cmake_configure(build_type="Debug"):
         f"-DCMAKE_INSTALL_PREFIX={INSTALL_DIR}"
     ]
     print(f">>> 配置 CMake (Build type: {build_type}) ...")
+    if with_tests:
+        compile_cmd.extend([
+            "-DAPP_BUILD_TESTS=ON",
+            "-DDATA_HUB_BUILD_TESTS=ON",
+            "-DCHART_BUILD_TESTS=ON",
+            "-DCHART_DIALOG_BUILD_TESTS=ON",
+            "-DIMAGE_DISPLAY_BUILD_TESTS=ON",
+            "-DMAIN_WINDOW_BUILD_TESTS=ON",
+        ])
     result = subprocess.run(compile_cmd, check=False)
     return result.returncode == 0
 
@@ -115,6 +124,20 @@ def run_install():
     print(f"安装成功！程序位置: {os.path.join(bin_dir, f'{PROJECT_NAME}.exe')}")
     return True
 
+def run_tests():
+    """在统一的 Qt 运行环境中执行全部 CTest 用例。"""
+    env = os.environ.copy()
+    env["PATH"] = QT_BIN_PATH + os.pathsep + env.get("PATH", "")
+    env["QT_PLUGIN_PATH"] = os.path.join(QT_PREFIX_PATH, "plugins")
+    print(">>> Running tests ...")
+    result = subprocess.run(
+        ["ctest", "--test-dir", BUILD_DIR, "--output-on-failure"],
+        check=False,
+        env=env
+    )
+    return result.returncode == 0
+
+
 def clean_build():
     if os.path.exists(BUILD_DIR):
         print(f">>> 删除构建目录 {BUILD_DIR} ...")
@@ -130,6 +153,8 @@ def main():
     group.add_argument("-R", "--release-run", action="store_true", help="构建并运行 Release 版本")
     group.add_argument("-i", "--install", action="store_true", help="构建并安装项目")
     group.add_argument("-c", "--clean", action="store_true", help="仅清理构建目录")
+    group.add_argument("-t", "--test", action="store_true",
+                       help="构建并运行全部测试")
     args = parser.parse_args()
 
     # 无参数：显示帮助, -h时也显示帮助，系统自带的
@@ -150,10 +175,11 @@ def main():
     run_needed = args.debug_run or args.release_run
     install_needed = args.install
     build_only = args.build_only
+    test_needed = args.test
 
     # 执行配置和构建（除非只是清理）
-    if build_only or run_needed or install_needed:
-        if not run_cmake_configure(build_type):
+    if build_only or run_needed or install_needed or test_needed:
+        if not run_cmake_configure(build_type, with_tests=test_needed):
             print("❌ CMake 配置失败")
             sys.exit(1)
         if not run_cmake_build():
@@ -165,6 +191,9 @@ def main():
         run_executable(build_type)
     elif install_needed:
         run_install()
+    elif test_needed:
+        if not run_tests():
+            sys.exit(1)
     elif build_only:
         print("构建完成 (Debug)")
     # 其他情况已被互斥组覆盖

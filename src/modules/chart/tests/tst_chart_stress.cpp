@@ -101,7 +101,7 @@ void ChartStressTest::batchWriteThroughput()
 
     // 数据完整性：环形缓冲写满后，最新 1024 点的 50Hz 分量仍在
     const ChannelData spec = m.computeFFT(0, 1024);
-    QCOMPARE(spec.times.size(), 512);
+    QCOMPARE(spec.times.size(), 513);
     const int peak = spectrumPeakBin(spec);
     QVERIFY2(qAbs(peak - 51) <= 4,
              qPrintable(QStringLiteral("写满后 FFT 峰值应仍为 50Hz(bin≈51)，实际 %1").arg(peak)));

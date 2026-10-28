@@ -12,7 +12,7 @@ add_test(
 )
 set_tests_properties(tst_image_display_plugin PROPERTIES
     TIMEOUT 10
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT "${LTM_TEST_ENVIRONMENT};QT_QPA_PLATFORM=offscreen"
 )
 
 add_executable(tst_image_display_stress tst_image_display_stress.cpp)
@@ -27,5 +27,5 @@ add_test(
 )
 set_tests_properties(tst_image_display_stress PROPERTIES
     TIMEOUT 30
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT "${LTM_TEST_ENVIRONMENT};QT_QPA_PLATFORM=offscreen"
 )

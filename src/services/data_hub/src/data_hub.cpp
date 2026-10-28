@@ -1,6 +1,4 @@
 ﻿#include "data_hub.h"
-#include <functional>
-#include "chart.h"
 #include "serial.h"
 #include "canfd.h"
 #include "ethernet.h"
@@ -11,10 +9,19 @@
 
 #include <cstring>
 #include <QRegularExpression>
+#include <QThread>
 #include <QTimer>
 #include <chrono>
 
 using namespace std::chrono;
+
+static void runInHubThread(QObject *hub, std::function<void()> task)
+{
+    if (QThread::currentThread() == hub->thread())
+        task();
+    else
+        QMetaObject::invokeMethod(hub, std::move(task), Qt::QueuedConnection);
+}
 
 // 单调时钟（double ms）：与 chart 模块 DataStorage 内部时间戳同源。
 // 只测间隔/节流，不受系统时间修改（NTP/手动改时间）影响。
@@ -38,8 +45,6 @@ public:
     static constexpr int CANFD_DRAIN_MS = 32;              // 排水定时器周期（应对涓流）
     static constexpr qint64 CANFD_STALE_US = 1000000;       // 积压帧阈值：与最新帧时间戳差 >1s 视为历史积压，图表路径丢弃
 
-    void setManager(ChartManager *manager)                     { if (manager) m_manager = manager; }
-    void setActualSink(std::function<void(int, float)> sink)   { m_actualSink = sink; }
     bool loadChartMap(const QString &filePath, QString *error) { return m_chartMap.loadJson(filePath, error); }
     ChartMap &chartMap() { return m_chartMap; }
     bool loadCanfdProtocol(const QString &filePath, QString *error);
@@ -64,8 +69,6 @@ public:
     void drainToChart(const QList<DataMapDecodedSignal> &sigs, qint64 tsUs, quint64 sourceKey);
 
     DataHub *hub = nullptr;
-    ChartManager *m_manager = nullptr;
-    std::function<void(int, float)> m_actualSink;
     QList<double> m_channelValues;         // 各通道最新值（中转站 -> 图表控制器实际值列）
 
     // CAN-FD 缓冲与解码（槽与定时器同在 data_thread，无需加锁）
@@ -102,8 +105,14 @@ public:
 // ============================================================
 // 公共接口：全部委托给私有实现
 // ============================================================
-DataHub::DataHub(QObject *parent) : QObject(parent), pimpl(new Private(this))
+DataHub::DataHub(QObject *parent) : IDataHubService(parent), pimpl(new Private(this))
 {
+    qRegisterMetaType<ChannelData>("ChannelData");
+    qRegisterMetaType<QList<ChannelData>>("QList<ChannelData>");
+    qRegisterMetaType<DataHubCanfdConfig>("DataHubCanfdConfig");
+    qRegisterMetaType<DataHubEthernetConfig>("DataHubEthernetConfig");
+    qRegisterMetaType<DataHubMessageType>("DataHubMessageType");
+
     pimpl->m_channelValues.fill(qQNaN(), Private::CURVES_SIZE);   // 无数据通道显示 "-"
     pimpl->m_serialTsLast = steadyMs();
     pimpl->m_canTsLast    = pimpl->m_serialTsLast;
@@ -126,23 +135,126 @@ DataHub::DataHub(QObject *parent) : QObject(parent), pimpl(new Private(this))
 }
 
 DataHub::~DataHub()                                 { delete pimpl; }
-void DataHub::setManager(ChartManager *manager)     { pimpl->setManager(manager); }
-void DataHub::setActualSink(std::function<void(int, float)> sink)  { pimpl->setActualSink(sink); }
 bool DataHub::loadChartMap(const QString &filePath, QString *error){ return pimpl->loadChartMap(filePath, error); }
 ChartMap &DataHub::chartMap()                       { return pimpl->chartMap(); }
 bool DataHub::loadCanfdProtocol(const QString &filePath, QString *error) { return pimpl->loadCanfdProtocol(filePath, error); }
 void DataHub::clearCanfd()                          { pimpl->clearCanfd(); }
-void DataHub::setUpgradeMode(bool on)               { pimpl->setUpgradeMode(on); }
+void DataHub::setUpgradeMode(bool active)
+{
+    runInHubThread(this, [this, active]() { pimpl->setUpgradeMode(active); });
+}
 
 void DataHub::setSendChannels(SerialManager *serial, CanfdManager *canfd, EthernetManager *ethernet) { pimpl->setSendChannels(serial, canfd, ethernet); }
 void DataHub::setSerialOnline(bool on)              { pimpl->setSerialOnline(on); }
 void DataHub::setEthernetOnline(bool on)            { pimpl->setEthernetOnline(on); }
-void DataHub::setSerialProtocol(int type)           { pimpl->setSerialProtocol(type); }
+void DataHub::setSerialProtocol(int type)
+{
+    runInHubThread(this, [this, type]() { pimpl->setSerialProtocol(type); });
+}
 void DataHub::setModbusMaster(ModbusMaster *master) { pimpl->setModbusMaster(master); }
-void DataHub::startPeriodSendLtm(uint8_t type, const QByteArray &data, int intervalMs)
-{ pimpl->startPeriodSendLtm(type, data, intervalMs); }
-void DataHub::stopPeriodSendLtm() { pimpl->stopPeriodSendLtm(); }
-void DataHub::sendLtm(uint8_t type, const QByteArray &data) { pimpl->sendLtm(type, data); }
+void DataHub::sendLtm(uint8_t type, const QByteArray &data)
+{
+    runInHubThread(this, [this, type, data]() { pimpl->sendLtm(type, data); });
+}
+
+void DataHub::openSerial(int port, int check, int stopBits, int dataBits, quint32 baud)
+{
+    runInHubThread(this, [=]() {
+        if (!pimpl->m_serial) return;
+        SerialConfig config;
+        config.port = uint8_t(port);
+        config.check = uint8_t(check);
+        config.stop = uint8_t(stopBits);
+        config.data = uint8_t(dataBits);
+        config.baud = baud;
+        pimpl->m_serial->open(config);
+    });
+}
+
+void DataHub::closeSerial()
+{
+    runInHubThread(this, [this]() {
+        if (pimpl->m_serial) pimpl->m_serial->close();
+    });
+}
+
+void DataHub::openCanfd(const DataHubCanfdConfig &config)
+{
+    runInHubThread(this, [=]() {
+        if (!pimpl->m_canfd) return;
+        CanfdConfig native;
+        native.vendor = config.vendor;
+        native.deviceType = config.deviceType;
+        native.channels = config.channels;
+        native.abitBaud = config.abitBaud;
+        native.dbitBaud = config.dbitBaud;
+        native.canfdStandard = config.canfdStandard;
+        pimpl->m_canfd->open(native);
+    });
+}
+
+void DataHub::closeCanfd()
+{
+    runInHubThread(this, [this]() {
+        if (pimpl->m_canfd) pimpl->m_canfd->close();
+    });
+}
+
+void DataHub::openEthernet(const DataHubEthernetConfig &config)
+{
+    runInHubThread(this, [=]() {
+        if (!pimpl->m_ethernet) return;
+        EthernetConfig native;
+        native.host = config.host;
+        native.port = config.port;
+        native.localAddress = config.localAddress;
+        pimpl->m_ethernet->open(native);
+    });
+}
+
+void DataHub::closeEthernet()
+{
+    runInHubThread(this, [this]() {
+        if (pimpl->m_ethernet) pimpl->m_ethernet->close();
+    });
+}
+
+void DataHub::sendStart()                          { sendLtm(Data_CMD_Start, QByteArray()); }
+void DataHub::sendStop()                           { sendLtm(Data_CMD_Stop, QByteArray()); }
+void DataHub::sendReset()                          { sendLtm(Data_CMD_Reset, QByteArray()); }
+void DataHub::sendText(const QByteArray &data)     { sendLtm(Data_CMD_Text, data); }
+void DataHub::startPeriodSendText(const QByteArray &data, int intervalMs)
+{
+    runInHubThread(this, [this, data, intervalMs]() {
+        pimpl->startPeriodSendLtm(Data_CMD_Text, data, intervalMs);
+    });
+}
+void DataHub::stopPeriodSend()
+{
+    runInHubThread(this, [this]() { pimpl->stopPeriodSendLtm(); });
+}
+
+void DataHub::notifySerialOpened(bool success, const QString &message)
+{
+    pimpl->setSerialOnline(success);
+    emit serialOpened(success, message);
+}
+
+void DataHub::notifySerialClosed()
+{
+    pimpl->setSerialOnline(false);
+    emit serialClosed();
+}
+
+void DataHub::notifySerialPortsChanged(const QStringList &ports) { emit serialPortsChanged(ports); }
+void DataHub::notifyCanfdOpened(bool success, const QString &message) { emit canfdOpened(success, message); }
+void DataHub::notifyCanfdClosed() { emit canfdClosed(); }
+void DataHub::notifyCanfdError(const QString &message) { emit canfdError(message); }
+void DataHub::notifyCanfdOnlineChanged(bool online) { emit canfdOnlineChanged(online); }
+void DataHub::notifyCanfdBusError(quint32 errorCode, int channel) { emit canfdBusError(errorCode, channel); }
+void DataHub::notifyEthernetOpened(bool success, const QString &message) { emit ethernetOpened(success, message); }
+void DataHub::notifyEthernetClosed() { emit ethernetClosed(); }
+void DataHub::notifyEthernetError(const QString &message) { emit ethernetError(message); }
 
 void DataHub::do_serialDataUpdated(const QByteArray &bytes)       { pimpl->do_serialDataUpdated(bytes); }
 void DataHub::do_ethernetDataUpdated(const QByteArray &bytes)     { pimpl->do_ethernetDataUpdated(bytes); }
@@ -158,7 +270,6 @@ void DataHub::Private::handleLtmFrame(uint8_t type, const QByteArray &data, qint
     {
         case Data_Channel_ALL:                      // 接收单帧多通道数据
         {
-            if (!m_manager)         return;         // 未设置图表管理器，直接返回
             float values[CURVES_SIZE];
             memcpy(values, data.constData(), qMin(data.size(), (qsizetype)sizeof(values)));   // 防止帧长超过数组越界
             const double ts_now = steadyMs();       // 每帧壁钟时刻（节流基准）
@@ -206,28 +317,28 @@ void DataHub::Private::handleLtmFrame(uint8_t type, const QByteArray &data, qint
                 cd.values.append(values[i]);
                 frameData.append(cd);
             }
-            m_manager->addData(frameData);                      // 一帧多通道共享同一时间戳
+            emit hub->channelDataReady(frameData);              // 同一批数据交给所有消费者
             // 节流：记录上次 emit 时刻，间隔 >= MIN_PERIOD 再发（壁钟基准）
             if ((ts_now - m_serialTsLast) >= MIN_PERIOD) {
                 m_serialTsLast = ts_now;
-                // PID 实际值强写（只写数据）+ 一次刷新通知 + 图表实际值列
-                for (int i = 0; i < PID_CHANNEL_SIZE; ++i) {
-                    if (i >= cnt)   break;
-                    if (m_actualSink) m_actualSink(i, m_channelValues[i]);
-                }
-                emit hub->pidActualChanged();                       // 通知 PidWidget 刷新界面
+                QList<double> pidValues;
+                pidValues.reserve(PID_CHANNEL_SIZE);
+                for (int i = 0; i < PID_CHANNEL_SIZE; ++i)
+                    pidValues.append(i < cnt ? m_channelValues[i] : qQNaN());
+                emit hub->pidValuesChanged(pidValues);
+                emit hub->pidActualChanged();
                 emit hub->channelActualChanged(m_channelValues);
             }
             break;
         }
         case Data_CMD_Text:
-            emit hub->textOrCMDReceived(type, QString(), data);
+            emit hub->textOrCommandReceived(DataHubMessage_Text, QString(), data);
             break;
         case Data_CMD_Start:                            // 下位机响应启动
-            emit hub->textOrCMDReceived(type, "下位机启动成功", data);
+            emit hub->textOrCommandReceived(DataHubMessage_Start, "下位机启动成功", data);
             break;
         case Data_CMD_Stop:                             // 下位机响应停止
-            emit hub->textOrCMDReceived(type, "下位机停机成功", data);
+            emit hub->textOrCommandReceived(DataHubMessage_Stop, "下位机停机成功", data);
             break;
         default: break;
     }
@@ -438,8 +549,6 @@ void DataHub::Private::do_canfdDrain()
 void DataHub::Private::drainToChart(const QList<DataMapDecodedSignal> &sigs,
                                                 qint64 tsUs, quint64 sourceKey)
 {
-    if (!m_manager) return;
-
     // 应用层相对基准（µs）：首帧设备时间戳即零点，图表不再使用 Epoch
     if (m_baseUs < 0 && tsUs > 0)
         m_baseUs = tsUs;
@@ -459,7 +568,7 @@ void DataHub::Private::drainToChart(const QList<DataMapDecodedSignal> &sigs,
         frameData.append(cd);
         m_channelValues[e.channel - 1] = s.value;           // 记录通道最新值
     }
-    m_manager->addData(frameData);              // 一帧多信号：每个映射信号投到自己的单值通道
+    emit hub->channelDataReady(frameData);      // 一帧多信号：所有消费者共享同一时间戳
 
     // 与串口同款节流：中转站统一节奏发实际值给图表控制器
     const double ts_now = steadyMs();

@@ -69,7 +69,8 @@ void RecordManager::Private::start()
 void RecordManager::Private::stop()
 {
     //避免出现定时器被UI线程关闭的情况
-    QMetaObject::invokeMethod(m_worker, &RecordWorker::stop, Qt::BlockingQueuedConnection);
+    if (record_thread->isRunning())
+        QMetaObject::invokeMethod(m_worker, &RecordWorker::stop, Qt::BlockingQueuedConnection);
     record_thread->quit();
     record_thread->wait();
 }

@@ -36,5 +36,5 @@ foreach(tgt IN ITEMS tst_chart_api tst_chart_stress)
     add_test(NAME ${tgt} COMMAND $<TARGET_FILE:${tgt}>)
     set_tests_properties(${tgt} PROPERTIES
         TIMEOUT 300
-        ENVIRONMENT "PATH=${QT_BIN_DIR};$ENV{PATH}")
+        ENVIRONMENT "${LTM_TEST_ENVIRONMENT}")
 endforeach()

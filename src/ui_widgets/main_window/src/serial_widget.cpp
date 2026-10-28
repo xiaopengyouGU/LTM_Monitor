@@ -69,7 +69,7 @@ void SerialWidget::Private::sendText(const QByteArray &data)
     } 
     if (m_hub) m_hub->sendLtm(Data_CMD_Text, data);     // 该接口同时支持普通串口和LTM，内部自动判断
     if (ui->chkSendPeriod->isChecked() && m_hub)
-        m_hub->startPeriodSendLtm(Data_CMD_Text, data, ui->spinSendPeriod->value());
+        m_hub->startPeriodSendText(data, ui->spinSendPeriod->value());
 }
 
 // ============================================================
@@ -91,7 +91,7 @@ void SerialWidget::Private::onPeriodToggled(int arg1)
     if (arg1 == Qt::Checked) {
         setInfo("周期发送已开启，点击发送后生效");   // 只标记模式，不启动
     } else {
-        if (m_hub) m_hub->stopPeriodSendLtm();                  // 核心：立即停
+        if (m_hub) m_hub->stopPeriodSend();
         setInfo("取消周期命令发送！");
     }
 }

@@ -6,7 +6,10 @@ target_link_libraries(tst_camera_smoke
 )
 
 add_test(NAME tst_camera_smoke COMMAND tst_camera_smoke)
-set_tests_properties(tst_camera_smoke PROPERTIES TIMEOUT 10)
+set_tests_properties(tst_camera_smoke PROPERTIES
+    TIMEOUT 10
+    ENVIRONMENT "${LTM_TEST_ENVIRONMENT}"
+)
 
 add_executable(tst_camera_stress tst_camera_stress.cpp)
 target_link_libraries(tst_camera_stress
@@ -14,7 +17,10 @@ target_link_libraries(tst_camera_stress
 )
 
 add_test(NAME tst_camera_stress COMMAND tst_camera_stress)
-set_tests_properties(tst_camera_stress PROPERTIES TIMEOUT 30)
+set_tests_properties(tst_camera_stress PROPERTIES
+    TIMEOUT 30
+    ENVIRONMENT "${LTM_TEST_ENVIRONMENT}"
+)
 
 add_executable(tst_mjpeg_parser tst_mjpeg_parser.cpp)
 target_link_libraries(tst_mjpeg_parser
@@ -22,4 +28,7 @@ target_link_libraries(tst_mjpeg_parser
 )
 
 add_test(NAME tst_mjpeg_parser COMMAND tst_mjpeg_parser)
-set_tests_properties(tst_mjpeg_parser PROPERTIES TIMEOUT 10)
+set_tests_properties(tst_mjpeg_parser PROPERTIES
+    TIMEOUT 10
+    ENVIRONMENT "${LTM_TEST_ENVIRONMENT}"
+)

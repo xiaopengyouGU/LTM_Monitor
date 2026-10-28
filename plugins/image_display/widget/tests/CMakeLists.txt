@@ -8,7 +8,7 @@ target_link_libraries(tst_image_files
 add_test(NAME tst_image_files COMMAND tst_image_files)
 set_tests_properties(tst_image_files PROPERTIES
     TIMEOUT 10
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT "${LTM_TEST_ENVIRONMENT};QT_QPA_PLATFORM=offscreen"
 )
 
 add_executable(tst_camera_visibility tst_camera_visibility.cpp)
@@ -19,5 +19,5 @@ target_link_libraries(tst_camera_visibility
 add_test(NAME tst_camera_visibility COMMAND tst_camera_visibility)
 set_tests_properties(tst_camera_visibility PROPERTIES
     TIMEOUT 15
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT "${LTM_TEST_ENVIRONMENT};QT_QPA_PLATFORM=offscreen"
 )

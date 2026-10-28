@@ -6,7 +6,7 @@ CAN-FD 协议映射解析、**IAP/UDS 双通道烧录**、CSV 数据导出与**�
 
 ## 安装包
 
-当前版本 **v0.4.6**（2026-10-04），安装包见 [**安装包下载**](https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.4.0)（Windows 64 位，GPLv3 开源）。
+当前版本 **v0.5.0**（2026-10-28），安装包见 [**安装包下载**](https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.0)（Windows 64 位，GPLv3 开源）。
 
 安装目录内自带维护工具 `maintenancetool.exe`：程序启动时会自动检查一次新版本，也可在
 **关于… → 检查更新** 手动检查。确认后程序退出、更新器接管，只下载有变化的组件（通常 2MB 左右），
@@ -79,21 +79,25 @@ CAN-FD 协议映射解析、**IAP/UDS 双通道烧录**、CSV 数据导出与**�
 
 详细架构说明（分层 / 线程模型 / 数据流 / 代码约定）：[ARCHITECTURE.md](documents/ARCHITECTURE.md)
 
-三层分离，模块间零协议侵入：
+V0.5.0 采用单向依赖的模块化单体：
 
 ```
-传输层（modules）              协议层（components）                组合层（DataHub）
-serial   —— 纯字节收发      protocol/LTM_Protocol  ──┐
-ethernet —— TCP 字节收发    protocol/Modbus_Protocol ─┼─→ 字节流 → 协议解析 → 图表/PID/命令分发
-canfd    —— 纯帧收发        protocol/Modbus_Master ──┘   发送路由：串口 → 网口 → CAN-FD 0x100
+application（AppRuntime 组合根）
+    ├── services/data_hub（数据与命令服务）
+    └── ui_widgets（MainWindow / ChartWorkspace / Widget）
+             ↓
+          components
+             ↓
+           modules
 ```
 
-- **传输层**（`modules/serial`、`modules/ethernet`、`modules/canfd`）：只做设备管理、字节/帧收发、轮询
-  与连接状态上报，不感知任何协议。
-- **协议层**（`components/protocol`）：LTM / Modbus 打包拆包、环形缓冲、CRC16、Modbus 主站事务器，
-  全部 Pimpl，与介质无关，可独立测试。
-- **组合层**（`DataHub`，位于 `ui_widgets/main_window`）：串口 / 网口字节按协议模式分发、
-  CAN-FD 0x101 上行 LTM 解析、发送统一路由（串口在线走串口，其次网口，最后 CAN-FD 0x100 分片）。
+- **Modules**：串口、网口、CAN-FD、图表、记录等底层能力，模块之间不相互依赖。
+- **Components**：协议、数据映射、UDS、插件接口与宿主。
+- **Services**：`DataHub` 负责最终协议解析、通道数据生成、统一发送路由和状态事件。
+- **Application**：`AppRuntime` 创建并连接具体实现，是唯一的组合根。
+- **UI**：MainWindow 只依赖 `IDataHubService`、`IChartWorkspace` 和 UI 控件，不直接创建或持有具体 Manager。
+
+完整线程、数据流和依赖约定见 [ARCHITECTURE.md](documents/ARCHITECTURE.md)。
 
 ## 项目目录结构
 
@@ -111,24 +115,37 @@ LTM_Monitor/
 │   │   ├── ethernet/          # 网口传输动态库（TCP Client 字节收发）
 │   │   ├── canfd/             # CAN-FD 传输动态库（帧收发、厂商 SDK 隔离）
 │   │   └── record/            # 数据记录动态库（数据库与日志系统）
-│   ├── components/            # 协议/映射层组件（与介质无关）
+│   ├── components/            # 协议、映射、UDS、插件基础能力
 │   │   ├── protocol/          # LTM / Modbus 协议器、环形缓冲、CRC16、Modbus 主站（Pimpl）
 │   │   ├── data_map/          # CAN 数据映射（DBC / JSON 协议解析）
 │   │   ├── chart_map/         # 统一图表映射表（信号 → 通道）
 │   │   ├── uds_server/        # UDS 升级服务（IAP/UDS 双通道共用）
-│   │   └── status_bar/        # 自定义状态栏
+│   │   └── plugin/            # 插件接口、宿主与动态加载
+│   ├── services/
+│   │   └── data_hub/          # DataHub 服务实现与 IDataHubService
 │   ├── ui_widgets/
-│   │   ├── main_window/       # 主窗口 + DataHub（协议组合层）+ 在线更新检查
+│   │   ├── main_window/       # 表现层主窗口、串口/PID/控制台部件
+│   │   ├── chart_workspace/   # 图表表现层适配器与 IChartWorkspace
 │   │   ├── chart_dialog/      # 图表设置对话框
 │   │   ├── canfd_widget/      # CAN-FD 分析界面（表格抓包 + 映射）
 │   │   ├── uds_widget/        # UDS/IAP 升级界面
 │   │   ├── map_table/         # 图表映射表编辑器
+│   │   ├── status_bar/        # 自定义状态栏
 │   │   └── log_analysis/      # 日志分析器
 │   └── application/
+│       ├── app_runtime.*      # 应用组合根
 │       └── main.cpp           # 主程序入口
 ├── CMakeLists.txt
 ├── script.py                  # 构建辅助脚本
 └── README.md
+```
+
+## 构建与测试
+
+```powershell
+python script.py -b   # Debug 构建
+python script.py -t   # 构建并运行全部测试，自动配置 Qt DLL 环境
+python script.py -i   # Release 构建与安装
 ```
 
 ## 许可证

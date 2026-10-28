@@ -9,7 +9,6 @@ set(CMAKE_AUTORCC ON)                   #编译资源文件，显示图标
 # 显式列出源文件，这是开发规范
 set(SOURCES
     src/mainwindow.cpp 
-    src/data_hub.cpp
     src/pid_widget.cpp
     src/serial_widget.cpp
     src/console_widget.cpp
@@ -18,7 +17,6 @@ set(SOURCES
 
 set(HEADERS
     include/mainwindow.h 
-    include/data_hub.h
     include/pid_widget.h
     include/serial_widget.h
     include/console_widget.h
@@ -55,23 +53,22 @@ target_link_libraries(${PROJECT_NAME}   PUBLIC
 )
 
 #链接业务模块
-target_link_libraries(${PROJECT_NAME}   PUBLIC
-        chart
+target_link_libraries(${PROJECT_NAME}   PRIVATE
         serial
-        canfd
-        ethernet
-        record
         protocol
-        data_map
-        chart_map
-        chart_dialog
+        chart_workspace
         canfd_widget
         uds_widget
         status_bar
-        plugin_api
-        plugin_host
         log_analysis
+        data_hub
 ) 
 
 # 添加资源文件
 target_sources(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/img.qrc)
+
+option(MAIN_WINDOW_BUILD_TESTS "Build MainWindow architecture guard tests" OFF)
+if(MAIN_WINDOW_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
