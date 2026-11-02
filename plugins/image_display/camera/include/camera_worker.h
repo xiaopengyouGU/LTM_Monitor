@@ -45,6 +45,7 @@ private slots:
 
 private:
     void abortWithError(const QString &message);
+    void releaseNetwork();
     void scheduleLatestFrame();
     void emitLatestFrame();
 

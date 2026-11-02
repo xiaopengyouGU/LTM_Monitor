@@ -9,6 +9,7 @@
 
 namespace {
 constexpr qint64 kFrameIntervalMs = 100;
+constexpr int kConnectTimeoutMs = 10000;
 
 QUrl normalizeStreamUrl(const QString &text)
 {
@@ -32,10 +33,9 @@ CameraWorker::CameraWorker(QObject *parent) : QObject(parent)
 {
     qRegisterMetaType<CameraConfig>("CameraConfig");
 
-    m_network = new QNetworkAccessManager(this);
     m_connectTimer = new QTimer(this);
     m_connectTimer->setSingleShot(true);
-    m_connectTimer->setInterval(5000);
+    m_connectTimer->setInterval(kConnectTimeoutMs);
     m_frameTimer = new QTimer(this);
     m_frameTimer->setSingleShot(true);
     connect(m_connectTimer, &QTimer::timeout,
@@ -76,6 +76,8 @@ void CameraWorker::open(const CameraConfig &config)
         QNetworkRequest::CacheLoadControlAttribute,
         QNetworkRequest::AlwaysNetwork);
 
+    // MJPEG 回复会持续占用连接；每次开流使用独立管理器，避免中止后耗尽连接池。
+    m_network = new QNetworkAccessManager(this);
     m_frameId = 0;
     m_pendingFrameId = 0;
     m_lastFrameEmitMs = -1;
@@ -101,6 +103,16 @@ void CameraWorker::close()
     m_pendingJpeg.clear();
     m_parser.clear();
 
+    releaseNetwork();
+
+    if (wasReady) {
+        emit cameraOnlineChanged(false);
+        emit cameraClosed();
+    }
+}
+
+void CameraWorker::releaseNetwork()
+{
     if (m_reply) {
         QNetworkReply *reply = m_reply;
         m_reply = nullptr;
@@ -109,9 +121,11 @@ void CameraWorker::close()
         reply->deleteLater();
     }
 
-    if (wasReady) {
-        emit cameraOnlineChanged(false);
-        emit cameraClosed();
+    if (m_network) {
+        QNetworkAccessManager *network = m_network;
+        m_network = nullptr;
+        network->clearConnectionCache();
+        network->deleteLater();
     }
 }
 
@@ -207,19 +221,13 @@ void CameraWorker::abortWithError(const QString &message)
     m_connectTimer->stop();
     m_frameTimer->stop();
 
-    QNetworkReply *reply = m_reply;
-    m_reply = nullptr;
     const bool wasReady = m_streamReady;
     m_streamReady = false;
     m_connectPending = false;
     m_pendingJpeg.clear();
     m_parser.clear();
 
-    if (reply) {
-        reply->blockSignals(true);
-        reply->abort();
-        reply->deleteLater();
-    }
+    releaseNetwork();
 
     if (wasReady) {
         emit cameraOnlineChanged(false);

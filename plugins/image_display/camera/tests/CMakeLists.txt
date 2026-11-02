@@ -22,6 +22,17 @@ set_tests_properties(tst_camera_stress PROPERTIES
     ENVIRONMENT "${LTM_TEST_ENVIRONMENT}"
 )
 
+add_executable(tst_camera_reconnect tst_camera_reconnect.cpp)
+target_link_libraries(tst_camera_reconnect
+    PRIVATE Qt::Core Qt::Gui Qt::Network image_camera_core
+)
+
+add_test(NAME tst_camera_reconnect COMMAND tst_camera_reconnect)
+set_tests_properties(tst_camera_reconnect PROPERTIES
+    TIMEOUT 15
+    ENVIRONMENT "${LTM_TEST_ENVIRONMENT}"
+)
+
 add_executable(tst_mjpeg_parser tst_mjpeg_parser.cpp)
 target_link_libraries(tst_mjpeg_parser
     PRIVATE Qt::Core image_camera_core
