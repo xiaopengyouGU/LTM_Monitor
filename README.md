@@ -6,7 +6,7 @@
 
 ## 安装包
 
-当前版本 **v0.5.0**（2026-10-28），安装包见 [**安装包下载**](https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.0)（Windows 64 位，GPLv3 开源）。
+当前版本 **v0.5.0**（2026-10-28），安装包见 [**安装包下载**](https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.0)（Windows 64 位，MIT 开源）。
 
 安装目录内自带维护工具 `maintenancetool.exe`：程序启动时会自动检查一次新版本，也可在
 **关于… → 检查更新** 手动检查。确认后程序退出、更新器接管，只下载有变化的组件（通常 2MB 左右），
@@ -59,8 +59,9 @@
   表格不可见时停止这部分后台处理。
 - **在线更新**：更新仓库放在 Gitee 的一个分支，安装包按功能拆成 6 个组件；改一次上位机，客户端
   只拉有变化的组件，索引与包完整性由仓库里的 SHA1 校验。
-- **只读 AI 数据 API**：ApiManager 与图表并列消费 DataHub 的同一批 `ChannelData`，
-  默认通过 `http://127.0.0.1:8787/api/v1/data` 提供游标式增量查询，接口见 [API.md](documents/API.md)。
+- **AI 数据 API**：ApiManager 与图表并列消费 DataHub 的同一批 `ChannelData`，
+  默认通过 `http://127.0.0.1:8787/api/v1/data` 提供游标式增量查询，并提供受限的
+  通道批次写入接口，详见 [API.md](documents/API.md)。
 
 ## 通讯协议移植
 
@@ -87,19 +88,17 @@ V0.5.0 采用单向依赖的模块化单体：
 
 ```
 application（AppRuntime 组合根）
-    ├── services/data_hub（数据与命令服务）
-    └── ui_widgets（MainWindow / ChartWorkspace / Widget）
-             ↓
-          components
-             ↓
-           modules
+    ├── services（DataHub / API / Record）
+    ├── ui_widgets（MainWindow / ChartWorkspace / Widget）
+    ├── components
+    └── modules
 ```
 
 - **Modules**：串口、网口、CAN-FD、图表、记录等底层能力，模块之间不相互依赖。
 - **Components**：协议、数据映射、UDS、插件接口与宿主。
-- **Services**：`DataHub` 负责最终协议解析、通道数据生成、统一发送路由和状态事件。
+- **Services**：`DataHub` 负责协议解析、通道数据生成和发送路由；API 与记录服务并列。
 - **Application**：`AppRuntime` 创建并连接具体实现，是唯一的组合根。
-- **UI**：MainWindow 只依赖 `IDataHubService`、`IChartWorkspace` 和 UI 控件，不直接创建或持有具体 Manager。
+- **UI**：MainWindow 依赖 DataHub 公共边界、`IChartWorkspace` 和 UI 控件，不直接持有设备 Manager。
 
 完整线程、数据流和依赖约定见 [ARCHITECTURE.md](documents/ARCHITECTURE.md)。
 
@@ -120,19 +119,20 @@ LTM_Monitor/
 │   │   ├── canfd/             # CAN-FD 传输动态库（帧收发、厂商 SDK 隔离）
 │   │   └── record/            # 数据记录动态库（数据库与日志系统）
 │   ├── components/            # 协议、映射、UDS、插件基础能力
-│   │   ├── protocol/          # LTM / Modbus 协议器、环形缓冲、CRC16、Modbus 主站（Pimpl）
+│   │   ├── protocol/          # LTM、Modbus、VOFA+ JustFloat、环形缓冲与 CRC16
 │   │   ├── data_map/          # CAN 数据映射（DBC / JSON 协议解析）
 │   │   ├── chart_map/         # 统一图表映射表（信号 → 通道）
 │   │   ├── uds_server/        # UDS 升级服务（IAP/UDS 双通道共用）
 │   │   └── plugin/            # 插件接口、宿主与动态加载
 │   ├── services/
-│   │   ├── data_hub/          # DataHub 服务实现与 IDataHubService
-│   │   └── api/               # ApiManager、ApiWorker 与只读 getData HTTP 服务
+│   │   ├── data_hub/          # DataHub 数据、设备命令与通道聚合服务
+│   │   ├── api/               # ApiManager、游标查询与 Agent 通道写入
+│   │   └── record/            # RecordService 日志与记录服务边界
 │   ├── ui_widgets/
 │   │   ├── main_window/       # 表现层主窗口、串口/PID/控制台部件
 │   │   ├── chart_workspace/   # 图表表现层适配器与 IChartWorkspace
 │   │   ├── chart_dialog/      # 图表设置对话框
-│   │   ├── canfd_widget/      # CAN-FD 分析界面（表格抓包 + 映射）
+│   │   ├── canfd_widget/      # CAN-FD 分析界面（表格抓包与发送）
 │   │   ├── uds_widget/        # UDS/IAP 升级界面
 │   │   ├── map_table/         # 图表映射表编辑器
 │   │   ├── status_bar/        # 自定义状态栏
@@ -159,7 +159,7 @@ python script.py -i   # Release 构建与安装
 
 | 路径 | 许可证 | 说明 |
 | --- | --- | --- |
-| `src/`、`CMakeLists.txt`、`script.py`、`documents/` | **GPLv3** | 上位机本体（唯一 GPLv3 的部分），全文见根目录 [`LICENSE`](LICENSE) |
+| `src/`、`CMakeLists.txt`、`script.py`、`documents/`、`plugins/` | **MIT** | 上位机与插件本体，全文见根目录 [`LICENSE`](LICENSE) |
 | `examples/` | **MIT** | 协议本体与全部下位机侧示例（`protocol/`、`STM32/`、`Renesas/`、`BootLoader/`），全文见 [`examples/LICENSE`](examples/LICENSE) |
-| 安装包工程（本仓库 `installer_project` 分支） | **MIT** | 安装器配置、组件定义与发布脚本；其中安装向导展示的 `license.txt` 描述的是上位机本体，内容仍为 GPLv3 |
+| 安装包工程（本仓库 `installer_project` 分支） | **MIT** | 安装器配置、组件定义与发布脚本；安装向导中的 `license.txt` 应与根目录 MIT 许可证一致 |
 | `src/**/third_party/` | 各自许可 | QCustomPlot（GPLv3）、spdlog（MIT）、ZLG zcan 厂商 SDK（随厂商授权） |
