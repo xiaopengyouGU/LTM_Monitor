@@ -5,9 +5,11 @@
 #include "chart_workspace.h"
 #include "console_widget.h"
 #include "i_chart_workspace.h"
-#include "i_data_hub_service.h"
+#include "data_hub.h"
 #include "log_analysis.h"
 #include "pid_widget.h"
+#include "plugin_host.h"
+#include "record_log.h"
 #include "serial_widget.h"
 #include "status_bar.h"
 #include "uds_widget.h"
@@ -17,7 +19,10 @@
 #include <QAbstractSocket>
 #include <QApplication>
 #include <QDateTime>
+#include <QDir>
+#include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QHostAddress>
 #include <QInputDialog>
 #include <QMenu>
@@ -35,8 +40,8 @@ static QStringList localIPv4Addresses();
 class MainWindow::Private
 {
 public:
-    Private(MainWindow *owner, const MainWindowDependencies &value)
-        : main(owner), dependencies(value) {}
+    Private(MainWindow *owner, const MainWindowServices &value)
+        : main(owner), services(value) {}
     ~Private();
 
     void build();
@@ -45,6 +50,10 @@ public:
     void buildEthernet();
     void buildOthers();
     void connectDataHub();
+    void rebuildPluginMenu();
+    void populatePluginMenu();
+    void importPlugin();
+    void removePlugin(const QString &pluginId);
     void showChartPage(int viewIndex);
     void logMessage(int level, const QString &message);
 
@@ -61,7 +70,7 @@ public:
     void doEthernetOpened(bool success, const QString &message);
     void doEthernetClosed();
     void doEthernetError(const QString &message);
-    void doTextOrCommandReceived(DataHubMessageType type, const QString &text,
+    void doTextOrCommandReceived(DHubMessageType type, const QString &text,
                                  const QByteArray &data);
     void doIapUpgrade();
 
@@ -88,10 +97,10 @@ public:
     void startOnlineUpdate();
 
     MainWindow *main = nullptr;
-    MainWindowDependencies dependencies;
+    MainWindowServices services;
     Ui::MainWindow *ui = nullptr;
 
-    IDataHubService *dataHub = nullptr;
+    DataHub *dataHub = nullptr;
     IChartWorkspace *chartWorkspace = nullptr;
     StatusBar *status = nullptr;
     SerialWidget *serialWidget = nullptr;
@@ -101,6 +110,8 @@ public:
     UdsWidget *udsWidget = nullptr;
     LogAnalysis *logAnalysis = nullptr;
     QMenu *pluginMenu = nullptr;
+    PluginHost *pluginHost = nullptr;
+    QString pluginDirectory;
     UpdateChecker *updateChecker = nullptr;
 
     qint64 canfdDropLastShowMs = 0;
@@ -109,6 +120,8 @@ public:
 
 MainWindow::Private::~Private()
 {
+    if (pluginHost)
+        pluginHost->releaseAll();
     delete ui;
 }
 
@@ -117,16 +130,54 @@ void MainWindow::Private::build()
     ui = new Ui::MainWindow;
     ui->setupUi(main);
 
-    dataHub = dependencies.dataHub;
-    chartWorkspace = dependencies.chartWorkspace;
-    status = dependencies.statusBar;
-    serialWidget = dependencies.serialWidget;
-    consoleWidget = dependencies.consoleWidget;
-    pidWidget = dependencies.pidWidget;
-    canfdWidget = dependencies.canfdWidget;
-    udsWidget = dependencies.udsWidget;
-    logAnalysis = dependencies.logAnalysis;
-    pluginMenu = dependencies.pluginMenu;
+    dataHub = services.dataHub;
+    status = new StatusBar(main);
+    serialWidget = new SerialWidget(main);
+    consoleWidget = new ConsoleWidget(main);
+    pidWidget = new PidWidget(main);
+    canfdWidget = new CanfdWidget(main);
+    udsWidget = new UdsWidget(main);
+    logAnalysis = new LogAnalysis(main);
+    logAnalysis->connectService(services.recordService);
+    logAnalysis->close();
+    chartWorkspace = new ChartWorkspace(dataHub, main);
+
+    serialWidget->connectHub(dataHub);
+    pidWidget->connectHub(dataHub);
+    canfdWidget->connectHub(dataHub);
+    udsWidget->connectHub(dataHub);
+
+    pluginHost = new PluginHost(main);
+    LtmPluginHostContext pluginContext;
+    pluginContext.publishChannelBatch =
+        [hub = dataHub](int firstChannel, const QList<double> &values) {
+            if (hub)
+                hub->publishChannelBatch(firstChannel, values);
+        };
+    pluginHost->setHostContext(pluginContext);
+    pluginMenu = new QMenu(QStringLiteral("插件"), main);
+    pluginMenu->setObjectName(QStringLiteral("pluginMenu"));
+    pluginDirectory =
+        QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("plugins"));
+    pluginMenu->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(pluginMenu, &QMenu::customContextMenuRequested,
+            main, [this](const QPoint &position) {
+                QAction *action = pluginMenu->actionAt(position);
+                const QString pluginId =
+                    action ? action->property("ltmPluginId").toString()
+                           : QString();
+                if (pluginId.isEmpty())
+                    return;
+
+                QMenu contextMenu(pluginMenu);
+                QAction *removeAction =
+                    contextMenu.addAction(QStringLiteral("删除插件"));
+                if (contextMenu.exec(pluginMenu->mapToGlobal(position))
+                    == removeAction) {
+                    removePlugin(pluginId);
+                }
+            });
+    rebuildPluginMenu();
 
     if (status)
         ui->statusbar->addPermanentWidget(status, 1);
@@ -144,6 +195,203 @@ void MainWindow::Private::build()
     buildOthers();
     connectDataHub();
     showChartPage(chartWorkspace ? chartWorkspace->currentView() : 0);
+}
+
+void MainWindow::Private::rebuildPluginMenu()
+{
+    if (!pluginHost || !pluginMenu)
+        return;
+
+    QString error;
+    pluginHost->scanDirectory(pluginDirectory, &error);
+    if (!error.isEmpty())
+        LOG_WARN(QStringLiteral("插件加载失败：%1").arg(error));
+
+    populatePluginMenu();
+}
+
+void MainWindow::Private::populatePluginMenu()
+{
+    pluginMenu->clear();
+    const QList<LtmPluginInfo> plugins = pluginHost->plugins();
+    if (plugins.isEmpty()) {
+        QAction *empty = pluginMenu->addAction(QStringLiteral("未发现插件"));
+        empty->setEnabled(false);
+    } else {
+        for (const LtmPluginInfo &info : plugins) {
+            QAction *action = pluginMenu->addAction(info.displayName);
+            action->setIcon(info.icon);
+            action->setProperty("ltmPluginId", info.id);
+            const QString id = info.id;
+            connect(action, &QAction::triggered, main, [this, id]() {
+                QString message;
+                QWidget *widget = pluginHost->createWidget(id, &message);
+                if (!widget)
+                    return;
+                if (widget->parentWidget() != main) {
+                    const QSize designedSize =
+                        widget->size().expandedTo(widget->minimumSize());
+                    widget->setParent(main, widget->windowFlags() | Qt::Tool);
+                    widget->resize(designedSize);
+                    widget->setWindowModality(Qt::NonModal);
+                }
+                widget->show();
+                widget->raise();
+                widget->activateWindow();
+            });
+        }
+    }
+
+    pluginMenu->addSeparator();
+    QAction *importAction = pluginMenu->addAction(QStringLiteral("导入"));
+    importAction->setObjectName(QStringLiteral("importPluginAction"));
+    connect(importAction, &QAction::triggered,
+            main, [this]() { importPlugin(); });
+}
+
+void MainWindow::Private::importPlugin()
+{
+    if (!pluginHost || !pluginMenu)
+        return;
+
+    const QString sourcePath = QFileDialog::getOpenFileName(
+        main, QStringLiteral("导入插件"),
+        QDir(pluginDirectory).absolutePath(),
+        QStringLiteral("Qt 插件 (*.dll)"));
+    if (sourcePath.isEmpty())
+        return;
+
+    const QFileInfo source(sourcePath);
+    if (!source.isFile()) {
+        QMessageBox::warning(main, QStringLiteral("导入插件"),
+                             QStringLiteral("所选插件文件不存在"));
+        return;
+    }
+
+    QDir pluginDir(pluginDirectory);
+    if (!pluginDir.exists() && !QDir().mkpath(pluginDirectory)) {
+        QMessageBox::critical(main, QStringLiteral("导入插件"),
+                              QStringLiteral("无法创建插件目录"));
+        return;
+    }
+
+    const QString destination = pluginDir.filePath(source.fileName());
+    if (source.canonicalFilePath().compare(
+            QFileInfo(destination).canonicalFilePath(),
+            Qt::CaseInsensitive) == 0) {
+        rebuildPluginMenu();
+        return;
+    }
+
+    const bool replaceExisting = QFileInfo::exists(destination);
+    if (replaceExisting
+        && QMessageBox::question(
+               main, QStringLiteral("导入插件"),
+               QStringLiteral("插件“%1”已存在，是否覆盖？")
+                   .arg(source.fileName()),
+               QMessageBox::Yes | QMessageBox::No,
+               QMessageBox::No) != QMessageBox::Yes) {
+        return;
+    }
+
+    pluginHost->releaseAll();
+
+    const QString staging = destination + QStringLiteral(".importing");
+    const QString backup = destination + QStringLiteral(".backup");
+    QFile::remove(staging);
+    QFile::remove(backup);
+    if (!QFile::copy(source.absoluteFilePath(), staging)) {
+        rebuildPluginMenu();
+        QMessageBox::critical(main, QStringLiteral("导入插件"),
+                              QStringLiteral("无法复制插件文件"));
+        return;
+    }
+
+    if (replaceExisting && !QFile::rename(destination, backup)) {
+        QFile::remove(staging);
+        rebuildPluginMenu();
+        QMessageBox::critical(main, QStringLiteral("导入插件"),
+                              QStringLiteral("无法替换已有插件"));
+        return;
+    }
+    if (!QFile::rename(staging, destination)) {
+        if (replaceExisting)
+            QFile::rename(backup, destination);
+        rebuildPluginMenu();
+        QMessageBox::critical(main, QStringLiteral("导入插件"),
+                              QStringLiteral("无法启用导入的插件"));
+        return;
+    }
+
+    QString error;
+    pluginHost->scanDirectory(pluginDirectory, &error);
+    const QList<LtmPluginInfo> plugins = pluginHost->plugins();
+    const bool loaded = std::any_of(
+        plugins.cbegin(), plugins.cend(),
+        [&destination](const LtmPluginInfo &info) {
+            return QFileInfo(info.filePath).canonicalFilePath().compare(
+                       QFileInfo(destination).canonicalFilePath(),
+                       Qt::CaseInsensitive) == 0;
+        });
+    if (!loaded) {
+        pluginHost->releaseAll();
+        QFile::remove(destination);
+        if (replaceExisting)
+            QFile::rename(backup, destination);
+        rebuildPluginMenu();
+        QMessageBox::critical(
+            main, QStringLiteral("导入插件"),
+            error.isEmpty()
+                ? QStringLiteral("所选 DLL 不是有效的 LTM 插件")
+                : QStringLiteral("插件导入失败：\n%1").arg(error));
+        return;
+    }
+
+    if (replaceExisting)
+        QFile::remove(backup);
+    populatePluginMenu();
+}
+
+void MainWindow::Private::removePlugin(const QString &pluginId)
+{
+    if (!pluginHost)
+        return;
+
+    const QList<LtmPluginInfo> plugins = pluginHost->plugins();
+    const auto plugin = std::find_if(
+        plugins.cbegin(), plugins.cend(),
+        [&pluginId](const LtmPluginInfo &info) {
+            return info.id == pluginId;
+        });
+    if (plugin == plugins.cend())
+        return;
+
+    const QFileInfo file(plugin->filePath);
+    const QString pluginRoot = QDir(pluginDirectory).canonicalPath();
+    if (file.canonicalPath().compare(
+            pluginRoot, Qt::CaseInsensitive) != 0) {
+        QMessageBox::warning(main, QStringLiteral("删除插件"),
+                             QStringLiteral("插件文件不在应用插件目录中"));
+        return;
+    }
+
+    if (QMessageBox::question(
+            main, QStringLiteral("删除插件"),
+            QStringLiteral("确定删除插件“%1”吗？\n\n%2")
+                .arg(plugin->displayName, file.absoluteFilePath()),
+            QMessageBox::Yes | QMessageBox::No,
+            QMessageBox::No) != QMessageBox::Yes) {
+        return;
+    }
+
+    pluginHost->releaseAll();
+    if (!QFile::remove(file.absoluteFilePath())) {
+        rebuildPluginMenu();
+        QMessageBox::critical(main, QStringLiteral("删除插件"),
+                              QStringLiteral("插件文件删除失败，可能仍被占用"));
+        return;
+    }
+    rebuildPluginMenu();
 }
 
 void MainWindow::Private::buildSerial()
@@ -216,48 +464,59 @@ void MainWindow::Private::connectDataHub()
 {
     if (!dataHub) return;
 
-    connect(dataHub, &IDataHubService::serialOpened, main,
+    if (udsWidget) {
+        connect(dataHub, &DataHub::canfdRawFramesReceived,
+                udsWidget, &UdsWidget::onFrameReceived);
+    }
+    if (canfdWidget) {
+        connect(dataHub, &DataHub::canfdRowsReceived,
+                canfdWidget, &CanfdWidget::onFrameReceived);
+        connect(dataHub, &DataHub::canfdRowsSent,
+                canfdWidget, &CanfdWidget::onFramesSent);
+    }
+
+    connect(dataHub, &DataHub::serialOpened, main,
             [this](bool ok, const QString &message) { doSerialOpened(ok, message); });
-    connect(dataHub, &IDataHubService::serialClosed, main,
+    connect(dataHub, &DataHub::serialClosed, main,
             [this]() { doSerialClosed(); });
-    connect(dataHub, &IDataHubService::serialPortsChanged, main,
+    connect(dataHub, &DataHub::serialPortsChanged, main,
             [this](const QStringList &ports) { doSerialPortsChanged(ports); });
 
-    connect(dataHub, &IDataHubService::canfdOpened, main,
+    connect(dataHub, &DataHub::canfdOpened, main,
             [this](bool ok, const QString &message) { doCanfdOpened(ok, message); });
-    connect(dataHub, &IDataHubService::canfdClosed, main,
+    connect(dataHub, &DataHub::canfdClosed, main,
             [this]() { doCanfdClosed(); });
-    connect(dataHub, &IDataHubService::canfdError, main,
+    connect(dataHub, &DataHub::canfdError, main,
             [this](const QString &message) { doCanfdError(message); });
-    connect(dataHub, &IDataHubService::canfdOnlineChanged, main,
+    connect(dataHub, &DataHub::canfdOnlineChanged, main,
             [this](bool online) { doCanfdOnlineChanged(online); });
-    connect(dataHub, &IDataHubService::canfdBusError, main,
+    connect(dataHub, &DataHub::canfdBusError, main,
             [this](quint32 code, int channel) { doCanfdBusError(code, channel); });
-    connect(dataHub, &IDataHubService::canfdDropped, main,
+    connect(dataHub, &DataHub::canfdDropped, main,
             [this](int dropped, quint64 total) { doCanfdDropped(dropped, total); });
 
-    connect(dataHub, &IDataHubService::ethernetOpened, main,
+    connect(dataHub, &DataHub::ethernetOpened, main,
             [this](bool ok, const QString &message) { doEthernetOpened(ok, message); });
-    connect(dataHub, &IDataHubService::ethernetClosed, main,
+    connect(dataHub, &DataHub::ethernetClosed, main,
             [this]() { doEthernetClosed(); });
-    connect(dataHub, &IDataHubService::ethernetError, main,
+    connect(dataHub, &DataHub::ethernetError, main,
             [this](const QString &message) { doEthernetError(message); });
 
-    connect(dataHub, &IDataHubService::textOrCommandReceived, main,
-            [this](DataHubMessageType type, const QString &text,
+    connect(dataHub, &DataHub::textOrCommandReceived, main,
+            [this](DHubMessageType type, const QString &text,
                    const QByteArray &data) {
                 doTextOrCommandReceived(type, text, data);
             });
 
     if (pidWidget) {
-        connect(dataHub, &IDataHubService::pidValuesChanged,
+        connect(dataHub, &DataHub::pidValuesChanged,
                 pidWidget, [this](const QList<double> &values) {
                     for (int channel = 0;
                          channel < values.size() && channel < 5; ++channel) {
                         pidWidget->setValue(channel, float(values.at(channel)));
                     }
                 });
-        connect(dataHub, &IDataHubService::pidActualChanged,
+        connect(dataHub, &DataHub::pidActualChanged,
                 pidWidget, &PidWidget::refreshActual);
     }
 
@@ -272,13 +531,15 @@ void MainWindow::Private::connectDataHub()
 
     if (udsWidget)
         connect(udsWidget, &UdsWidget::upgradeActiveChanged,
-                dataHub, &IDataHubService::setUpgradeMode);
+                dataHub, &DataHub::setUpgradeMode);
 }
 
 void MainWindow::Private::logMessage(int level, const QString &message)
 {
-    if (dependencies.logMessage)
-        dependencies.logMessage(level, message);
+    if (level <= 0) LOG_DEBUG(message);
+    else if (level == 1) LOG_INFO(message);
+    else if (level == 2) LOG_WARN(message);
+    else LOG_ERROR(message);
 }
 
 void MainWindow::Private::showChartPage(int viewIndex)
@@ -416,19 +677,19 @@ void MainWindow::Private::doEthernetError(const QString &message)
     if (status) status->setInfo(message);
 }
 
-void MainWindow::Private::doTextOrCommandReceived(DataHubMessageType type,
+void MainWindow::Private::doTextOrCommandReceived(DHubMessageType type,
                                                    const QString &text,
                                                    const QByteArray &data)
 {
     switch (type) {
-    case DataHubMessage_Text:
+    case DHubMessage_Text:
         if (consoleWidget) consoleWidget->appendReceived(data);
         break;
-    case DataHubMessage_Start:
+    case DHubMessage_Start:
         ui->btnStart->setText("暂停");
         if (status) status->setInfo(text);
         break;
-    case DataHubMessage_Stop:
+    case DHubMessage_Stop:
         ui->btnStart->setText("启动");
         if (status) status->setInfo(text);
         break;
@@ -450,10 +711,13 @@ void MainWindow::Private::onBtnSerial()
     if (ui->btnSerial->text() == "打开串口") {
         const int checkIndex = ui->comboCheck->currentIndex();
         const int check = checkIndex == 0 ? 0 : (checkIndex == 1 ? 3 : 2);
-        dataHub->openSerial(ui->comboPort->currentIndex(), check,
-                            ui->comboStop->currentText().toInt(),
-                            ui->comboData->currentText().toInt(),
-                            ui->comboBaud->currentText().toUInt());
+        DHubSerialConfig config;
+        config.port = ui->comboPort->currentIndex();
+        config.check = check;
+        config.stopBits = ui->comboStop->currentText().toInt();
+        config.dataBits = ui->comboData->currentText().toInt();
+        config.baud = ui->comboBaud->currentText().toUInt();
+        dataHub->openSerial(config);
     } else {
         dataHub->closeSerial();
     }
@@ -463,7 +727,7 @@ void MainWindow::Private::onBtnCanfd()
 {
     if (!dataHub) return;
     if (ui->btnCanfd->text() == "打开CAN-FD") {
-        DataHubCanfdConfig config;
+        DHubCanfdConfig config;
         config.vendor = ui->comboVendor->currentIndex();
         static const int deviceTypes[] = {41, 42, 4, 3};
         static const int channelCounts[] = {2, 1, 2, 1};
@@ -485,7 +749,7 @@ void MainWindow::Private::onBtnNet()
 {
     if (!dataHub) return;
     if (ui->btnNet->text() == "打开网口") {
-        DataHubEthernetConfig config;
+        DHubEthernetConfig config;
         config.host = ui->editNetIp->text().trimmed();
         config.port = quint16(ui->spinNetPort->value());
         const QString local = ui->comboNetLocalIp->currentText();
@@ -671,8 +935,8 @@ void MainWindow::Private::startOnlineUpdate()
     QApplication::quit();
 }
 
-MainWindow::MainWindow(const MainWindowDependencies &dependencies, QWidget *parent)
-    : QMainWindow(parent), pimpl(new Private(this, dependencies))
+MainWindow::MainWindow(const MainWindowServices &services, QWidget *parent)
+    : QMainWindow(parent), pimpl(new Private(this, services))
 {
     pimpl->build();
 }

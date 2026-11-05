@@ -3,7 +3,7 @@
 
 #include <QWidget>
 
-class RecordManager;    // 前向声明，提高编译速度
+class RecordService;
 
 // 日志分析器：打开 .log/.db3 文件，表格展示 + 排序/过滤。
 // 内部状态（模型/代理/记录管理器）全部收敛在 Private（Pimpl）中。
@@ -15,8 +15,8 @@ public:
     explicit LogAnalysis(QWidget *parent = nullptr);
     ~LogAnalysis();
 
-    // 绑定记录管理器（外部传入，UI不负责创建）
-    void connectManager(RecordManager *manager);
+    // 绑定记录服务（外部传入，UI不负责创建）
+    void connectService(RecordService *service);
 
 private slots:
     void on_btnOpenFile_clicked();   // 打开 .log 文件

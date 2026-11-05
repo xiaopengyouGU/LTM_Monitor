@@ -3,7 +3,6 @@ file(READ "${MAIN_WINDOW_HEADER}" HEADER_CONTENT)
 set(CONTENT "${SOURCE_CONTENT}\n${HEADER_CONTENT}")
 
 set(FORBIDDEN_INCLUDES
-    "data_hub.h"
     "serial.h"
     "serial_manager.h"
     "canfd.h"
@@ -18,7 +17,6 @@ set(FORBIDDEN_INCLUDES
     "data_map.h"
     "chart_map.h"
     "uds_server.h"
-    "plugin_host.h"
 )
 
 foreach(ITEM ${FORBIDDEN_INCLUDES})
@@ -36,7 +34,6 @@ set(FORBIDDEN_CREATIONS
     "new ChartManager"
     "new DataHub"
     "new ModbusMaster"
-    "new PluginHost"
 )
 
 foreach(ITEM ${FORBIDDEN_CREATIONS})

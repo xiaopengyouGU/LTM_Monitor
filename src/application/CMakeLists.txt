@@ -14,20 +14,9 @@ add_executable(${PROJECT_NAME} WIN32
 
 set(APP_RUNTIME_LIBS
     main_window
-    chart_dialog
-    chart_workspace
-    log_analysis
     data_hub
     api
-    status_bar
-    serial
-    canfd
-    ethernet
-    record
-    protocol
-    plugin_host
-    canfd_widget
-    uds_widget
+    record_service
 )
 
 # 设置图标（仅 Windows）

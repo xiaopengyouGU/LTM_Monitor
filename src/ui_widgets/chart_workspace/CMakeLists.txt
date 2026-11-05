@@ -28,7 +28,7 @@ target_link_libraries(${PROJECT_NAME}
         Qt::Widgets
         chart
         chart_dialog
-        data_hub_api
+        data_hub
 )
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE CHART_WORKSPACE_LIBRARY)

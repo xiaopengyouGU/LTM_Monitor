@@ -2,7 +2,6 @@
 #include "ltm_protocol.h"
 #include "ui_console_widget.h"
 
-#include "serial.h"
 #include "status_bar.h"
 
 #include <QCoreApplication>
@@ -46,7 +45,6 @@ public:
 
     ConsoleWidget  *q = nullptr;
     Ui::ConsoleWidget *ui = nullptr;
-    SerialManager *m_manager = nullptr;
     StatusBar     *m_bar     = nullptr;
 
     bool        m_recv       = true;    // 接收标志（暂停）
@@ -276,11 +274,6 @@ ConsoleWidget::ConsoleWidget(QWidget *parent)
 ConsoleWidget::~ConsoleWidget()
 {
     delete pimpl;
-}
-
-void ConsoleWidget::connectManager(SerialManager *manager)
-{
-    pimpl->m_manager = manager;
 }
 
 void ConsoleWidget::setStatusBar(StatusBar *bar)     { pimpl->m_bar = bar; }

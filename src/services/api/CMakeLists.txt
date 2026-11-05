@@ -31,7 +31,7 @@ target_link_libraries(${PROJECT_NAME}
         Qt::Core
         Qt::Network
         Qt::HttpServer
-        data_hub_api
+        data_hub_types
 )
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE API_LIBRARY)

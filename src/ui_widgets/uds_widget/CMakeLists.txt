@@ -28,19 +28,17 @@ target_include_directories(${PROJECT_NAME}
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
         ${CMAKE_CURRENT_SOURCE_DIR}/ui
-        ${CMAKE_CURRENT_SOURCE_DIR}/../../modules/record/include
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:include>
 )
 
-# 链接 Qt 与业务模块（PUBLIC，头文件引用 canfd_def.h / serial.h / record.h / uds_server.h）
+# 链接 Qt、DataHub 契约与 UI 侧协议组件，不接触硬件管理器。
 target_link_libraries(${PROJECT_NAME} PUBLIC
     Qt::Core
     Qt::Widgets
-    canfd
-    serial
-    record
+    data_hub
+    record_service
     uds_server
     protocol
 )

@@ -6,6 +6,8 @@
 #include <QObject>
 #include <QString>
 
+#include "ltm_plugin_interface.h"
+
 #if defined(PLUGIN_HOST_LIBRARY)
 #  define PLUGIN_HOST_EXPORT Q_DECL_EXPORT
 #else
@@ -32,6 +34,7 @@ public:
     bool scanDirectory(const QString &directory, QString *error = nullptr);
     QList<LtmPluginInfo> plugins() const;
     QWidget *createWidget(const QString &pluginId, QString *error = nullptr);
+    void setHostContext(const LtmPluginHostContext &context);
     void releaseAll();
 
 private:

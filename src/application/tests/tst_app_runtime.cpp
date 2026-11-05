@@ -2,13 +2,18 @@
 #include "mainwindow.h"
 
 #include <QEventLoop>
+#include <QComboBox>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QMenu>
+#include <QMenuBar>
 #include <QTimer>
 #include <QtTest>
+
+#include <algorithm>
 
 namespace {
 
@@ -48,11 +53,35 @@ void AppRuntimeTest::startsAndStopsApplicationGraph()
     qInfo("starting runtime");
     QVERIFY(runtime.start());
     QVERIFY(runtime.mainWindow() != nullptr);
+    QMenu *pluginMenu = nullptr;
+    const QList<QAction *> menuBarActions =
+        runtime.mainWindow()->menuBar()->actions();
+    for (QAction *menuAction : menuBarActions) {
+        if (menuAction->menu()
+            && menuAction->menu()->objectName()
+                == QStringLiteral("pluginMenu")) {
+            pluginMenu = menuAction->menu();
+            break;
+        }
+    }
+    QVERIFY(pluginMenu);
+    QCOMPARE(pluginMenu->contextMenuPolicy(), Qt::CustomContextMenu);
+    const QList<QAction *> pluginActions = pluginMenu->actions();
+    QVERIFY(std::any_of(
+        pluginActions.cbegin(), pluginActions.cend(),
+        [](const QAction *action) {
+            return action->objectName()
+                == QStringLiteral("importPluginAction");
+        }));
     qInfo("waiting runtime");
     QTest::qWait(300);
     const QJsonObject health =
         getJson(QUrl(QStringLiteral("http://127.0.0.1:8787/api/v1/health")));
     QCOMPARE(health.value("status").toString(), QStringLiteral("ok"));
+    QComboBox *portCombo =
+        runtime.mainWindow()->findChild<QComboBox *>(QStringLiteral("comboPort"));
+    QVERIFY(portCombo);
+    QTRY_VERIFY_WITH_TIMEOUT(portCombo->count() > 0, 3000);
     qInfo("stopping runtime");
     runtime.stop();
     qInfo("runtime stopped");

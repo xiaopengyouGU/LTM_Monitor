@@ -98,6 +98,13 @@ void ApiStressTest::sustainedPublishAndConcurrentReads()
              qint64(kBatchCount - kMaxBatches + 1));
     QCOMPARE(window.value("batches").toArray().size(), 100);
 
+    const QJsonObject tail =
+        getJson(port, QStringLiteral(
+                          "/api/v1/data?after_seq=1990&limit=100"));
+    QVERIFY(!tail.value("data_gap").toBool());
+    QCOMPARE(tail.value("next_cursor").toInteger(), qint64(kBatchCount));
+    QCOMPARE(tail.value("batches").toArray().size(), 10);
+
     QNetworkAccessManager manager;
     QEventLoop loop;
     int pending = kConcurrentRequests;
@@ -111,7 +118,9 @@ void ApiStressTest::sustainedPublishAndConcurrentReads()
 
     for (int i = 0; i < kConcurrentRequests; ++i) {
         QNetworkRequest request(
-            QUrl(QStringLiteral("http://127.0.0.1:%1/api/v1/data/latest?channels=0,3,7")
+            QUrl(QStringLiteral(
+                     "http://127.0.0.1:%1/api/v1/data"
+                     "?after_seq=1990&limit=100&channels=0,3,7")
                      .arg(port)));
         request.setTransferTimeout(5000);
         QNetworkReply *reply = manager.get(request);
@@ -119,7 +128,9 @@ void ApiStressTest::sustainedPublishAndConcurrentReads()
             const QJsonObject object =
                 QJsonDocument::fromJson(reply->readAll()).object();
             if (reply->error() == QNetworkReply::NoError
-                && object.value("latest_cursor").toInteger() == kBatchCount) {
+                && object.value("latest_cursor").toInteger() == kBatchCount
+                && object.value("next_cursor").toInteger() == kBatchCount
+                && object.value("batches").toArray().size() == 10) {
                 ++succeeded;
             }
             reply->deleteLater();

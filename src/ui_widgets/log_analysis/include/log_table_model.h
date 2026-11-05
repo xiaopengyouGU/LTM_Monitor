@@ -5,7 +5,7 @@
 #include <QHash>
 #include <QList>
 
-struct RecordData;      // 前向声明（完整定义在 record_manager.h，仅 cpp 需要）
+#include "record_entry.h"
 
 // 自定义模型，用于模型视图结构（显示时间、优先级、内容三列）。
 // 数据存储收敛在 Private（Pimpl）中；模型通知（begin/endResetModel）由外层负责。
@@ -24,11 +24,11 @@ public:
     ~LogTableModel();
 
     // 移动语义：直接接管数据，无拷贝
-    void setLogs(QList<RecordData> &&logs);
+    void setLogs(QList<RecordEntry> &&logs);
     // 如果需要拷贝版本（一般不用）
-    void setLogs(const QList<RecordData> &logs);
+    void setLogs(const QList<RecordEntry> &logs);
 
-    const QList<RecordData> &logs() const;
+    const QList<RecordEntry> &logs() const;
 
     // QAbstractTableModel 接口
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;

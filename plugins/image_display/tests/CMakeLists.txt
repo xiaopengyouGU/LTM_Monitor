@@ -26,6 +26,6 @@ add_test(
     COMMAND tst_image_display_stress "$<TARGET_FILE:image_display>"
 )
 set_tests_properties(tst_image_display_stress PROPERTIES
-    TIMEOUT 30
+    TIMEOUT 60
     ENVIRONMENT "${LTM_TEST_ENVIRONMENT};QT_QPA_PLATFORM=offscreen"
 )

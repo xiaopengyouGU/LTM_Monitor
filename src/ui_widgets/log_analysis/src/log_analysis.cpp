@@ -1,6 +1,6 @@
 #include "log_analysis.h"
 #include "ui_log_analysis.h"
-#include "record_manager.h"   // 完整定义，用于调用解析接口
+#include "record_service.h"
 #include "log_table_model.h"
 #include <QFileDialog>
 #include <QMessageBox>
@@ -47,23 +47,23 @@ public:
     explicit Private(LogAnalysis *log) : log(log) {}
 
     void setup();                       // UI 创建 + 模型/代理 + 排序过滤接线
-    void connectManager(RecordManager *manager);
+    void connectService(RecordService *service);
     void onOpenFile();                  // 打开 .log 文件
     void onOpenDB();                    // 打开 .db3 数据库
-    void onParseFinished(QList<RecordData> *logs);
+    void onParseFinished(const QList<RecordEntry> &logs);
     void onParseError(const QString &error);
     void onParseProgress(int current, int total);
     void onSortFieldChanged(int index);
     void onSortOrderChanged();
     void onFilterChanged();
-    void loadLogs(QList<RecordData> &&logs);    // 移动数据到模型
+    void loadLogs(const QList<RecordEntry> &logs);
     void updateStatus();                        // 更新故障状态显示
 
     LogAnalysis              *log = nullptr;
     Ui::LogAnalysis          *ui = nullptr;
     LogTableModel            *m_model = nullptr;    // 数据模型
     QSortFilterProxyModel    *m_proxy = nullptr;    // 排序/过滤代理
-    RecordManager            *m_manager = nullptr;  // 记录管理器（外部传入）
+    RecordService            *m_service = nullptr;
 };
 
 void LogAnalysis::Private::setup()
@@ -106,21 +106,21 @@ void LogAnalysis::Private::setup()
     ui->radioUp->setChecked(true);
 }
 
-void LogAnalysis::Private::connectManager(RecordManager *manager)
+void LogAnalysis::Private::connectService(RecordService *service)
 {
-    if (m_manager == manager)       return;
+    if (m_service == service)       return;
     // 断开旧连接
-    if (m_manager) {
-        disconnect(m_manager, nullptr, log, nullptr);
+    if (m_service) {
+        disconnect(m_service, nullptr, log, nullptr);
     }
-    m_manager = manager;
-    if (m_manager) 
+    m_service = service;
+    if (m_service)
     {   // 绑定解析相关信号
-        connect(m_manager, &RecordManager::parseFinished, log,
-                [this](QList<RecordData> *logs) { onParseFinished(logs); });
-        connect(m_manager, &RecordManager::parseError, log,
+        connect(m_service, &RecordService::parseFinished, log,
+                [this](const QList<RecordEntry> &logs) { onParseFinished(logs); });
+        connect(m_service, &RecordService::parseError, log,
                 [this](const QString &error) { onParseError(error); });
-        connect(m_manager, &RecordManager::parseProgress, log,
+        connect(m_service, &RecordService::parseProgress, log,
                 [this](int current, int total) { onParseProgress(current, total); });
         // 注意：不在此处启动 manager，由外部调用 manager->start()
     }
@@ -128,7 +128,7 @@ void LogAnalysis::Private::connectManager(RecordManager *manager)
 
 void LogAnalysis::Private::onOpenFile()
 {
-    if (!m_manager) {
+    if (!m_service) {
         QMessageBox::warning(log, "错误", "未绑定记录管理器");
         return;
     }
@@ -147,12 +147,12 @@ void LogAnalysis::Private::onOpenFile()
     ui->btnOpenDB->setEnabled(false);
     ui->labInfo->setText("状态：正在解析文件...");
 
-    m_manager->parseLogFile(fileName);
+    m_service->parseLogFile(fileName);
 }
 
 void LogAnalysis::Private::onOpenDB()
 {
-    if (!m_manager) {
+    if (!m_service) {
         QMessageBox::warning(log, "错误", "未绑定记录管理器");
         return;
     }
@@ -172,17 +172,16 @@ void LogAnalysis::Private::onOpenDB()
     ui->btnOpenDB->setEnabled(false);
     ui->labInfo->setText("状态：正在读取数据库...");
 
-    m_manager->parseDatabase(dbPath);           // 开始异步解析数据库数据
+    m_service->parseDatabase(dbPath);           // 开始异步解析数据库数据
 }
 
-void LogAnalysis::Private::onParseFinished(QList<RecordData> *logs)
+void LogAnalysis::Private::onParseFinished(const QList<RecordEntry> &logs)
 {
-    if (!logs) {
+    if (logs.isEmpty()) {
         onParseError("解析结果为空");
         return;
     }
-    loadLogs(std::move(*logs));
-    delete logs;   // 释放指针容器（数据已被模型接管）
+    loadLogs(logs);
     updateStatus();                 //更新故障状态显示
 
     ui->btnOpenFile->setEnabled(true);
@@ -206,9 +205,9 @@ void LogAnalysis::Private::onParseProgress(int current, int total)
         ui->labInfo->setText(QString("状态：已处理 %1 行").arg(current));
 }
 
-void LogAnalysis::Private::loadLogs(QList<RecordData> &&logs)
+void LogAnalysis::Private::loadLogs(const QList<RecordEntry> &logs)
 {
-    m_model->setLogs(std::move(logs));      // 模型直接接管数据，保证安全
+    m_model->setLogs(logs);
     int total = m_model->rowCount();
     ui->labCount->setText(QString("记录条数：%1").arg(total));
     onFilterChanged();                      // 刷新过滤后数量
@@ -218,7 +217,7 @@ void LogAnalysis::Private::updateStatus()
 {
     bool hasError = false;
     const auto& logs = m_model->logs();
-    for (const RecordData& log : logs) {
+    for (const RecordEntry& log : logs) {
         if (log.priority == 3) {  // Error
             hasError = true;
             break;
@@ -269,9 +268,9 @@ LogAnalysis::~LogAnalysis()
     delete pimpl;
 }
 
-void LogAnalysis::connectManager(RecordManager *manager)
+void LogAnalysis::connectService(RecordService *service)
 {
-    pimpl->connectManager(manager);
+    pimpl->connectService(service);
 }
 
 void LogAnalysis::on_btnOpenFile_clicked() { pimpl->onOpenFile(); }

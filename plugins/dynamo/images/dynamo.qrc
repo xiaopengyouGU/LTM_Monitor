@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/dynamo">
+        <file>icons/dynamo.svg</file>
+    </qresource>
+</RCC>

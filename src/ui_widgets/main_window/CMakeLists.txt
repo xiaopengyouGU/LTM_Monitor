@@ -54,14 +54,15 @@ target_link_libraries(${PROJECT_NAME}   PUBLIC
 
 #链接业务模块
 target_link_libraries(${PROJECT_NAME}   PRIVATE
-        serial
         protocol
         chart_workspace
         canfd_widget
         uds_widget
         status_bar
         log_analysis
-        data_hub_api
+        record_service
+        plugin_host
+        data_hub
 ) 
 
 # 添加资源文件

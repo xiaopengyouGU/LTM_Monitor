@@ -1,8 +1,7 @@
 #include "pid_widget.h"
 #include "ui_pid_widget.h"
 
-#include "i_data_hub_service.h"
-#include "serial.h"
+#include "data_hub.h"
 #include "status_bar.h"
 #include <cstring>
 
@@ -54,8 +53,7 @@ public:
     PidWidget *q = nullptr;
     Ui::PidWidget *ui = nullptr;
     QList<PidData> m_pidData;       // PID 通道数据（内部持有）
-    SerialManager *m_manager = nullptr;
-    IDataHubService *m_hub   = nullptr;      // 发送路由（可空）
+    DataHub *m_hub   = nullptr;      // 发送路由（可空）
     StatusBar     *m_bar     = nullptr;
 };
 
@@ -109,18 +107,18 @@ void PidWidget::Private::onComboChChanged(int index)
 
 void PidWidget::Private::onTarget()
 {
-    if (!m_manager) return;
+    if (!m_hub) return;
     const int ch = ui->comboCh->currentIndex();
     if (ch >= m_pidData.size() || ch >= MAX_CHANNEL_SIZE) return;
     const float value = ui->editTarget->text().toFloat();
     m_pidData[ch].target = value;
     QByteArray data((const char *)&value, sizeof(value));
-    if (m_hub) m_hub->sendTarget(data);
+    m_hub->sendTarget(data);
 }
 
 void PidWidget::Private::onPID()
 {
-    if (!m_manager) return;
+    if (!m_hub) return;
     const int ch = ui->comboCh->currentIndex();
     if (ch >= m_pidData.size() || ch >= MAX_CHANNEL_SIZE) return;
 
@@ -132,19 +130,19 @@ void PidWidget::Private::onPID()
     m_pidData[ch].Ki = pid[1];
     m_pidData[ch].Kd = pid[2];
     QByteArray data((const char *)&pid, sizeof(pid));
-    if (m_hub) m_hub->sendPidParameters(data);
+    m_hub->sendPidParameters(data);
     setInfo("成功发送PID参数");
 }
 
 void PidWidget::Private::onPeriod()
 {
-    if (!m_manager) return;
+    if (!m_hub) return;
     const int ch = ui->comboCh->currentIndex();
     if (ch >= m_pidData.size() || ch >= MAX_CHANNEL_SIZE) return;
     const float period = (float)ui->spinPeriod->value();
     m_pidData[ch].dt = period;
     QByteArray data((const char *)&period, sizeof(period));
-    if (m_hub) m_hub->sendPidPeriod(data);
+    m_hub->sendPidPeriod(data);
     setInfo("设置PID周期(ms)");
 }
 
@@ -153,8 +151,7 @@ void PidWidget::Private::onPeriod()
 // ============================================================
 PidWidget::PidWidget(QWidget *parent) : QWidget(parent), pimpl(new Private(this)){ pimpl->setup(); }
 PidWidget::~PidWidget()                       { delete pimpl; }
-void PidWidget::connectManager(SerialManager *manager) { if (manager) pimpl->m_manager = manager; }
-void PidWidget::connectHub(IDataHubService *hub) { if (hub) pimpl->m_hub = hub; }
+void PidWidget::connectHub(DataHub *hub) { if (hub) pimpl->m_hub = hub; }
 void PidWidget::setStatusBar(StatusBar *bar)  { pimpl->m_bar = bar; }
 void PidWidget::setValue(int ch, float value) { pimpl->setValue(ch, value); }
 void PidWidget::refreshDisplay()              { pimpl->refreshDisplay(); }

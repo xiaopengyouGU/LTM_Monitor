@@ -5,7 +5,7 @@
 
 #include "i_chart_workspace.h"
 
-class IDataHubService;
+class DataHub;
 class ChartManager;
 class ChartDialog;
 class QWidget;
@@ -15,7 +15,7 @@ class CHART_WORKSPACE_EXPORT ChartWorkspace : public IChartWorkspace
 {
     Q_OBJECT
 public:
-    explicit ChartWorkspace(IDataHubService *dataHub, QObject *parent = nullptr);
+    explicit ChartWorkspace(DataHub *dataHub, QObject *parent = nullptr);
     ~ChartWorkspace() override;
 
     QWidget *widget() const override;

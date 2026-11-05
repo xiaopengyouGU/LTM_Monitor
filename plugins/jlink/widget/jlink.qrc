@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/jlink">
+        <file alias="icons/jlink.svg">icons/jlink.svg</file>
+    </qresource>
+</RCC>

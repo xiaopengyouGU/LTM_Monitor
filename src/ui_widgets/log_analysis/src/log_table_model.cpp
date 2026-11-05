@@ -1,5 +1,6 @@
 #include "log_table_model.h"
-#include "record_manager.h"     // RecordData 完整定义
+
+#include <QDateTime>
 
 // ============================================================
 // 私有实现（Pimpl）：数据存储收敛于此
@@ -7,7 +8,7 @@
 class LogTableModel::Private
 {
 public:
-    QList<RecordData> m_logs;
+    QList<RecordEntry> m_logs;
 };
 
 LogTableModel::LogTableModel(QObject *parent)
@@ -21,21 +22,21 @@ LogTableModel::~LogTableModel()
     delete pimpl;
 }
 
-void LogTableModel::setLogs(QList<RecordData> &&logs)
+void LogTableModel::setLogs(QList<RecordEntry> &&logs)
 {
     beginResetModel();
     pimpl->m_logs = std::move(logs);    // 转移资源，原 logs 变为空
     endResetModel();
 }
 
-void LogTableModel::setLogs(const QList<RecordData> &logs)
+void LogTableModel::setLogs(const QList<RecordEntry> &logs)
 {
     beginResetModel();
     pimpl->m_logs = logs;               // 拷贝（不常用，保留兼容）
     endResetModel();
 }
 
-const QList<RecordData> &LogTableModel::logs() const
+const QList<RecordEntry> &LogTableModel::logs() const
 {
     return pimpl->m_logs;
 }
@@ -58,7 +59,7 @@ QVariant LogTableModel::data(const QModelIndex &index, int role) const
     if (!index.isValid() || index.row() >= pimpl->m_logs.size())
         return QVariant();
 
-    const RecordData &log = pimpl->m_logs.at(index.row());
+    const RecordEntry &log = pimpl->m_logs.at(index.row());
 
     if (role == Qt::DisplayRole) {
         switch (index.column()) {

@@ -65,7 +65,7 @@ DataHub、ModbusMaster 或 PluginHost。
 | 执行上下文 | 所有者 | 职责 |
 | --- | --- | --- |
 | UI 主线程 | MainWindow、ChartWorkspace、QWidget、QCustomPlot | 布局、绘图、用户交互、服务事件展示 |
-| DataHub 线程 | DataHub、ModbusMaster | 协议解析、通道映射、统一发送路由、最终 ChannelData 生成 |
+| DataHub 线程 | DataHub、ModbusMaster | 协议解析、数据分发、统一发送路由、最终 ChannelData 生成 |
 | Serial 线程 | SerialWorker | 串口读写 |
 | Ethernet 线程 | EthernetWorker | TCP 连接和字节收发 |
 | CAN-FD 线程 | CanfdWorker | CAN / CAN-FD 轮询和收发 |
@@ -80,8 +80,8 @@ UI 主线程访问。DataHub 的命令入口会在调用线程与所属工作线
 
 ```text
 SerialWorker ─┐
-EthernetWorker ├→ DataHub（解析、映射、生成最终 QList<ChannelData>）
-CanfdWorker ──┘
+EthernetWorker ├→ DataHub（解析 LTM 并生成 QList<ChannelData>）
+CanfdWorker ──┘   CAN-FD 普通帧用于表格，LTM-over-CANFD 用于通道数据
                          │
                          ├→ channelDataReady → ChartWorkspace → ChartManager
                          ├→ channelActualChanged → ChartDialog / PidWidget

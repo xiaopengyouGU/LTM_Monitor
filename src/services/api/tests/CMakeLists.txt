@@ -16,10 +16,14 @@ set_tests_properties(tst_api_manager PROPERTIES
 )
 
 add_executable(tst_api_pipeline tst_api_pipeline.cpp)
+target_include_directories(tst_api_pipeline PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/services/data_hub/src
+)
 target_link_libraries(tst_api_pipeline
     PRIVATE
         api
         data_hub
+        canfd
         protocol
         Qt6::Test
         Qt6::Network
@@ -44,5 +48,21 @@ target_link_libraries(tst_api_stress
 add_test(NAME tst_api_stress COMMAND tst_api_stress)
 set_tests_properties(tst_api_stress PROPERTIES
     TIMEOUT 60
+    ENVIRONMENT "${LTM_TEST_ENVIRONMENT}"
+)
+
+add_executable(tst_api_channel_write tst_api_channel_write.cpp)
+target_link_libraries(tst_api_channel_write
+    PRIVATE
+        api
+        data_hub
+        Qt6::Test
+        Qt6::Network
+        Qt6::HttpServer
+)
+
+add_test(NAME tst_api_channel_write COMMAND tst_api_channel_write)
+set_tests_properties(tst_api_channel_write PROPERTIES
+    TIMEOUT 15
     ENVIRONMENT "${LTM_TEST_ENVIRONMENT}"
 )

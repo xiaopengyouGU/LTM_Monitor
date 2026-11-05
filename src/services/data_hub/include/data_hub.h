@@ -1,80 +1,74 @@
-#ifndef DATA_HUB_H__
-#define DATA_HUB_H__
+#ifndef DATA_HUB_H
+#define DATA_HUB_H
 
-#include <cstdint>
+#include <QObject>
 
-#include "canfd_frame_model.h"
-#include "i_data_hub_service.h"
+#include "data_hub_types.h"
 
-class ChartMap;
-class SerialManager;
-class CanfdManager;
-class EthernetManager;
-class ModbusMaster;
-
-// 应用数据服务：在工作线程完成协议解析、通道映射和统一发送路由。
-class DATA_HUB_EXPORT DataHub : public IDataHubService
+// 应用唯一的数据服务边界：设备控制、数据分发与内部线程均封装于此。
+class DATA_HUB_EXPORT DataHub : public QObject
 {
     Q_OBJECT
 public:
     explicit DataHub(QObject *parent = nullptr);
     ~DataHub() override;
 
-    bool loadChartMap(const QString &filePath, QString *error = nullptr);
-    ChartMap &chartMap();
-
-    bool loadCanfdProtocol(const QString &filePath, QString *error = nullptr);
-    void clearCanfd();
-    void setUpgradeMode(bool active) override;
-    void setSendChannels(SerialManager *serial, CanfdManager *canfd, EthernetManager *ethernet);
-    void setSerialOnline(bool on);
-    void setEthernetOnline(bool on);
-    void sendLtm(uint8_t type, const QByteArray &data);
-    void setModbusMaster(ModbusMaster *master);
-
-    void openSerial(int port, int check, int stopBits, int dataBits, quint32 baud) override;
-    void closeSerial() override;
-    void openCanfd(const DataHubCanfdConfig &config) override;
-    void closeCanfd() override;
-    void openEthernet(const DataHubEthernetConfig &config) override;
-    void closeEthernet() override;
-    void sendStart() override;
-    void sendStop() override;
-    void sendReset() override;
-    void sendText(const QByteArray &data) override;
-    void sendTarget(const QByteArray &data) override;
-    void sendPidParameters(const QByteArray &data) override;
-    void sendPidPeriod(const QByteArray &data) override;
-    void startPeriodSendText(const QByteArray &data, int intervalMs) override;
-    void stopPeriodSend() override;
-    void setSerialProtocol(int protocol) override;
+    bool start(QString *error = nullptr);
+    void stop();
 
 public slots:
-    void do_serialDataUpdated(const QByteArray &bytes);
-    void do_ethernetDataUpdated(const QByteArray &bytes);
-    void do_canfdDataUpdated(const QList<CanfdFrame> &frames);
-    void do_canfdFramesSent(const QList<CanfdFrame> &frames);
-
-    void notifySerialOpened(bool success, const QString &message);
-    void notifySerialClosed();
-    void notifySerialPortsChanged(const QStringList &ports);
-    void notifyCanfdOpened(bool success, const QString &message);
-    void notifyCanfdClosed();
-    void notifyCanfdError(const QString &message);
-    void notifyCanfdOnlineChanged(bool online);
-    void notifyCanfdBusError(quint32 errorCode, int channel);
-    void notifyEthernetOpened(bool success, const QString &message);
-    void notifyEthernetClosed();
-    void notifyEthernetError(const QString &message);
+    void openSerial(const DHubSerialConfig &config);
+    void closeSerial();
+    void openCanfd(const DHubCanfdConfig &config);
+    void closeCanfd();
+    void openEthernet(const DHubEthernetConfig &config);
+    void closeEthernet();
+    void setCanfdTableVisible(bool visible);
+    void sendStart();
+    void sendStop();
+    void sendReset();
+    void sendText(const QByteArray &data);
+    void sendTarget(const QByteArray &data);
+    void sendRawSerial(const QByteArray &data);
+    void sendPidParameters(const QByteArray &data);
+    void sendPidPeriod(const QByteArray &data);
+    void sendCanfdBatch(const DHubCanfdFrame &frame, int count,
+                        int intervalMs, bool idIncrease);
+    void stopCanfdSend();
+    void startPeriodSendText(const QByteArray &data, int intervalMs);
+    void stopPeriodSend();
+    void setSerialProtocol(int protocol);
+    void setUpgradeMode(bool active);
+    void publishChannelBatch(int firstChannel, const QList<double> &values);
 
 signals:
-    void canfdRawReceived(const QList<CanfdFrame> &frames);
-    void canfdRowsReceived(const QList<CanfdFrameRow> &rows);
-    void canfdRowsSent(const QList<CanfdFrameRow> &rows);
+    void serialOpened(bool success, const QString &message);
+    void serialClosed();
+    void serialPortsChanged(const QStringList &ports);
+    void canfdOpened(bool success, const QString &message);
+    void canfdClosed();
+    void canfdError(const QString &message);
+    void canfdOnlineChanged(bool online);
+    void canfdBusError(quint32 errorCode, int channel);
+    void canfdDropped(int dropped, quint64 total);
+    void ethernetOpened(bool success, const QString &message);
+    void ethernetClosed();
+    void ethernetError(const QString &message);
+    void ethernetOnlineChanged(bool online);
+    void serialUserDataReceived(const QByteArray &data);
+    void textOrCommandReceived(DHubMessageType type, const QString &text, const QByteArray &data);
+    void canfdRawFramesReceived(const QList<DHubCanfdFrame> &frames);
+    void canfdRowsReceived(const QList<DHubCanfdFrameRow> &rows);
+    void canfdRowsSent(const QList<DHubCanfdFrameRow> &rows);
+    void channelDataReady(const QList<ChannelData> &data);
+    void channelActualChanged(const QList<double> &values);
+    void pidActualChanged();
+    void pidValuesChanged(const QList<double> &values);
 
 private:
+    Q_DISABLE_COPY(DataHub)
     class Private;
     Private *pimpl = nullptr;
 };
 
-#endif // DATA_HUB_H__
+#endif // DATA_HUB_H

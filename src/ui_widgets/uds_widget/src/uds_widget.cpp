@@ -1,8 +1,6 @@
 #include "uds_widget.h"
 #include "ui_uds_widget.h"
-#include "canfd_manager.h"
-#include "serial.h"
-#include "record.h"
+#include "record_log.h"
 #include "uds_server.h"
 #include "ltm_protocol.h"
 
@@ -15,7 +13,6 @@
 // ============================================================
 // 传输层常量（CAN-FD / ISO-TP SF_CanFD）
 // ============================================================
-static constexpr int UDS_FAST_POLL_MS = 3;        // 升级期间轮询周期（加速响应读取）
 static constexpr int IAP_RESET_DELAY_MS = 1000;   // IAP：发复位指令后等 BootLoader 就绪再启动升级
 
 // ============================================================
@@ -27,13 +24,13 @@ public:
     explicit Private(UdsWidget *uds) : uds(uds) {}
 
     void setup();                       // UI 创建 + 协议引擎接线
-    void connectSerial(SerialManager *manager);     // LTM 协议通道绑定
+    void connectHub(DataHub *hub);
     void setProtocol(int index);
     void onSelect();                    // 选择固件
     void onStart();                     // 开始升级
     void onStop();                      // 停止升级
     void onClear();                     // 清除升级日志输出
-    void onFrameReceived(const QList<CanfdFrame> &frames);
+    void onFrameReceived(const QList<DHubCanfdFrame> &frames);
     void log(const QString &msg);       // 日志输出（时间戳 + 界面 + 记录模块）
     bool sendUds(const QByteArray &payload);        // 打包 SF_CanFD 单帧并发送
     void finish(bool ok, const QString &msg);       // 升级结束：恢复轮询/按钮/中转站
@@ -43,16 +40,15 @@ public:
 
     UdsWidget      *uds = nullptr;
     Ui::UdsWidget  *ui = nullptr;
-    CanfdManager   *m_manager = nullptr;    // CAN-FD 管理器（发送用）
-    SerialManager  *m_serial  = nullptr;    // LTM 协议通道（串口）
+    DataHub *m_hub = nullptr;
     LtmProtocol     m_ltm;               // LTM 帧解析（IAP 响应重组）
-    RecordManager  *m_record  = nullptr;    // 日志记录模块
     UdsServer      *m_server  = nullptr;    // 协议引擎组件（硬件无关）
 
     quint32        m_reqId    = 0x7F0;
     quint32        m_respId   = 0x7F1;
     QByteArray     m_firmware;
-    int            m_normalPollMs = 20;     // 正常轮询周期（升级完成后恢复）
+    bool           m_canfdOnline = false;
+    bool           m_serialOnline = false;
 };
 
 void UdsWidget::Private::setup()
@@ -77,20 +73,29 @@ void UdsWidget::Private::setup()
             [this](bool ok, const QString &msg) { finish(ok, msg); });
 }
 
-void UdsWidget::Private::connectSerial(SerialManager *manager)
+void UdsWidget::Private::connectHub(DataHub *hub)
 {
-    m_serial = manager;
-    if (!m_serial) return;
-    // LTM 协议通道：请求走 Data_User_Defined 帧，响应字节经 LtmProtocol 重组解析
-    connect(m_serial, &SerialManager::serialDataUpdated, uds,
-            [this](const QByteArray &bytes) {
-                m_ltm.receive(bytes);
-                uint8_t type;
-                QByteArray data;
-                while (m_ltm.process(type, data)) {
-                    if (type == Data_User_Defined)
-                        m_server->onResponse(data);
-                }
+    m_hub = hub;
+    if (!m_hub)
+        return;
+
+    connect(m_hub, &DataHub::serialOpened, uds,
+            [this](bool success, const QString &) {
+                m_serialOnline = success;
+            });
+    connect(m_hub, &DataHub::serialClosed, uds,
+            [this]() { m_serialOnline = false; });
+    connect(m_hub, &DataHub::canfdOnlineChanged, uds,
+            [this](bool online) { m_canfdOnline = online; });
+    connect(m_hub, &DataHub::canfdOpened, uds,
+            [this](bool success, const QString &) {
+                m_canfdOnline = success;
+            });
+    connect(m_hub, &DataHub::canfdClosed, uds,
+            [this]() { m_canfdOnline = false; });
+    connect(m_hub, &DataHub::serialUserDataReceived, uds,
+            [this](const QByteArray &data) {
+                m_server->onResponse(data);
             });
 }
 
@@ -113,12 +118,12 @@ void UdsWidget::Private::onStart()
     // 按所选协议检查传输通道：0=CAN-FD / 1=LTM 协议
     const int protocol = ui->comboProt->currentIndex();
     if (protocol == 1) {
-        if (!m_serial) {
+        if (!m_hub || !m_serialOnline) {
             QMessageBox::warning(uds, "UDS 升级", "串口通道未绑定");
             return;
         }
     } else {
-        if (!m_manager || !m_manager->isActive()) {
+        if (!m_hub || !m_canfdOnline) {
             QMessageBox::warning(uds, "UDS 升级", "CAN-FD 设备未打开");
             return;
         }
@@ -153,10 +158,6 @@ void UdsWidget::Private::onStart()
             .arg(QString::number(appBase, 16).rightJustified(8, '0')));
 
     m_server->setChunkSize(protocol == 1 ? 100 : 60);   // LTM 载荷上限 128-SID-序号 / CAN-FD 单帧 62
-    if (protocol == 0) {
-        // 升级加速：CAN-FD 轮询周期临时压到 3ms，升级结束恢复（finish 中处理）
-        m_manager->setPollInterval(UDS_FAST_POLL_MS);
-    }
     emit uds->upgradeActiveChanged(true);       // 通知中转站旁路显示，只转发原始帧给 UDS
 
     ui->btnStart->setEnabled(false);
@@ -166,7 +167,7 @@ void UdsWidget::Private::onStart()
     if (protocol == 1) {
         // IAP：先发复位指令，App 软复位到 BootLoader；等其 UART 就绪再启动 UDS 升级。
         // App 未运行 / BootLoader 已驻留时，复位帧被忽略，无副作用。
-        m_serial->send(m_ltm.package(Data_CMD_Reset, QByteArray()));
+        m_hub->sendRawSerial(m_ltm.package(Data_CMD_Reset, QByteArray()));
         QTimer::singleShot(IAP_RESET_DELAY_MS, uds,
                            [this]() { m_server->start(m_firmware); });
     } else {
@@ -188,14 +189,14 @@ bool UdsWidget::Private::sendUds(const QByteArray &payload)
 {
     // LTM 协议通道：UDS PDU 包进 Data_User_Defined 帧（帧打包由串口协议层完成）
     if (ui->comboProt->currentIndex() == 1) {
-        if (!m_serial) return false;
-        m_serial->send(m_ltm.package(Data_User_Defined, payload));
+        if (!m_hub) return false;
+        m_hub->sendRawSerial(m_ltm.package(Data_User_Defined, payload));
         return true;
     }
 
-    if (!m_manager) return false;
+    if (!m_hub) return false;
 
-    CanfdFrame frame;
+    DHubCanfdFrame frame;
     frame.id    = m_reqId;                                // 请求 ID（标准帧）
     frame.isFd  = true;
     frame.flags = 0x01;                                   // BRS 加速
@@ -214,16 +215,16 @@ bool UdsWidget::Private::sendUds(const QByteArray &payload)
     frame.data[0] = char(0x00);
     frame.data[1] = char(payload.size());
     memcpy(frame.data.data() + 2, payload.constData(), payload.size());
-    m_manager->send(frame);
+    m_hub->sendCanfdBatch(frame, 1, 0, false);
 
     return true;
 }
 
-void UdsWidget::Private::onFrameReceived(const QList<CanfdFrame> &frames)
+void UdsWidget::Private::onFrameReceived(const QList<DHubCanfdFrame> &frames)
 {
     if (!m_server->isActive()) return;
 
-    for (const CanfdFrame &frame : frames) {
+    for (const DHubCanfdFrame &frame : frames) {
         if (frame.rawId() != m_respId) continue;         // 只处理本机响应 ID
 
         // 解析 SF_CanFD：PCI=0x00，长度在 data[1]
@@ -239,10 +240,6 @@ void UdsWidget::Private::onFrameReceived(const QList<CanfdFrame> &frames)
 
 void UdsWidget::Private::finish(bool ok, const QString &msg)
 {
-    /* CAN-FD 通道恢复正常轮询周期 */
-    if (ui->comboProt->currentIndex() == 0 && m_manager)
-        m_manager->setPollInterval(m_normalPollMs);
-
     emit uds->upgradeActiveChanged(false);      /* 恢复中转站正常显示 */
 
     ui->btnStart->setEnabled(true);
@@ -250,11 +247,9 @@ void UdsWidget::Private::finish(bool ok, const QString &msg)
     ui->progress->setValue(ok ? 100 : ui->progress->value());
     ui->labelState->setText(ok ? "完成" : "失败");
 
-    if (m_record) {
-        const QString line = QString("%1 %2").arg(ok ? "[OK]" : "[FAIL]").arg(msg);
-        if (ok) m_record->logInfo(line);
-        else    m_record->logError(line);
-    }
+    const QString line = QString("%1 %2").arg(ok ? "[OK]" : "[FAIL]").arg(msg);
+    if (ok) LOG_INFO(line);
+    else    LOG_ERROR(line);
 }
 
 // ============================================================
@@ -284,7 +279,7 @@ void UdsWidget::Private::log(const QString &msg)
 {
     const QString line = QDateTime::currentDateTime().toString("HH:mm:ss.zzz ") + msg;
     ui->logView->appendPlainText(line);
-    if (m_record) m_record->logInfo(msg);       // 升级日志同时写入记录模块
+    LOG_INFO(msg);                              // 升级日志同时写入记录模块
 }
 
 // ============================================================
@@ -302,19 +297,9 @@ UdsWidget::~UdsWidget()
     delete pimpl;
 }
 
-void UdsWidget::connectManager(CanfdManager *manager)
+void UdsWidget::connectHub(DataHub *hub)
 {
-    pimpl->m_manager = manager;     /* 仅用于发送；接收由中转站 canfdRawReceived 转发 */
-}
-
-void UdsWidget::connectSerialManager(SerialManager *manager)
-{
-    pimpl->connectSerial(manager);
-}
-
-void UdsWidget::setRecordManager(RecordManager *manager)
-{
-    pimpl->m_record = manager;
+    pimpl->connectHub(hub);
 }
 
 void UdsWidget::setProtocol(int index)
@@ -322,7 +307,7 @@ void UdsWidget::setProtocol(int index)
     pimpl->setProtocol(index);
 }
 
-void UdsWidget::onFrameReceived(const QList<CanfdFrame> &frames)
+void UdsWidget::onFrameReceived(const QList<DHubCanfdFrame> &frames)
 {
     pimpl->onFrameReceived(frames);
 }

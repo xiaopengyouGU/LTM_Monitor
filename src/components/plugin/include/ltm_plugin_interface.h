@@ -2,8 +2,11 @@
 #define LTM_PLUGIN_INTERFACE_H
 
 #include <QIcon>
+#include <QList>
 #include <QString>
 #include <QtPlugin>
+
+#include <functional>
 
 class QWidget;
 
@@ -25,6 +28,21 @@ public:
     virtual void releasePlugin() = 0;
 };
 
+// 宿主提供给需要发布最终通道数据的插件；插件不直接依赖 DataHub。
+struct LtmPluginHostContext
+{
+    std::function<void(int, const QList<double> &)> publishChannelBatch;
+};
+
+class LtmPluginContextAware
+{
+public:
+    virtual ~LtmPluginContextAware() = default;
+    virtual void setHostContext(const LtmPluginHostContext &context) = 0;
+};
+
 Q_DECLARE_INTERFACE(LtmPluginInterface, LtmPluginInterface_iid)
+Q_DECLARE_INTERFACE(LtmPluginContextAware,
+                    "com.ltm.monitor.plugin.ContextAware/1.0")
 
 #endif // LTM_PLUGIN_INTERFACE_H

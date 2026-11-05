@@ -37,6 +37,10 @@ def run_cmake_configure(build_type="Debug", with_tests=False):
             "-DCHART_BUILD_TESTS=ON",
             "-DCHART_DIALOG_BUILD_TESTS=ON",
             "-DIMAGE_DISPLAY_BUILD_TESTS=ON",
+            "-DJLINK_BUILD_TESTS=ON",
+            "-DFAT_FISH_BUILD_TESTS=ON",
+            "-DDYNAMO_BUILD_TESTS=ON",
+            "-DFAT_FISH_BUILD_IMPORT_SAMPLE=ON",
             "-DMAIN_WINDOW_BUILD_TESTS=ON",
         ])
     result = subprocess.run(compile_cmd, check=False)

@@ -1,6 +1,6 @@
 #include "api_manager.h"
 #include "data_hub.h"
-#include "i_data_hub_service.h"
+#include "data_hub_worker.h"
 #include "ltm_protocol.h"
 
 #include <QEventLoop>
@@ -56,14 +56,14 @@ void ApiPipelineTest::sameBatchFeedsChartSideAndApi()
     ApiManager api(config);
     QSignalSpy started(&api, &ApiManager::serverStarted);
 
-    DataHub hub;
+    DHubWorker hub;
     int chartConsumerBatches = 0;
-    connect(&hub, &IDataHubService::channelDataReady, &hub,
+    connect(&hub, &DHubWorker::channelDataReady, &hub,
             [&chartConsumerBatches](const QList<ChannelData> &data) {
                 if (!data.isEmpty())
                     ++chartConsumerBatches;
             });
-    connect(&hub, &IDataHubService::channelDataReady,
+    connect(&hub, &DHubWorker::channelDataReady,
             &api, &ApiManager::appendChannelData);
 
     api.start();

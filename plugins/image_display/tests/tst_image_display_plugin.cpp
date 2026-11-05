@@ -4,6 +4,8 @@
 #include <QFileInfo>
 #include <QWidget>
 
+#include <algorithm>
+
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
@@ -17,11 +19,16 @@ int main(int argc, char *argv[])
         return 3;
 
     const QList<LtmPluginInfo> plugins = host.plugins();
-    if (plugins.size() != 1 || plugins.first().displayName != QStringLiteral("图片显示"))
+    const auto plugin = std::find_if(
+        plugins.cbegin(), plugins.cend(),
+        [](const LtmPluginInfo &info) {
+            return info.id == QStringLiteral("ltm.image-display");
+        });
+    if (plugin == plugins.cend() || plugin->displayName != QStringLiteral("图片显示"))
         return 4;
 
-    QWidget *first = host.createWidget(plugins.first().id, &error);
-    QWidget *second = host.createWidget(plugins.first().id, &error);
+    QWidget *first = host.createWidget(plugin->id, &error);
+    QWidget *second = host.createWidget(plugin->id, &error);
     if (!first || first != second)
         return 5;
     if (first->font().pointSize() != 11 || first->windowIcon().isNull())

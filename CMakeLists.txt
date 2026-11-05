@@ -89,9 +89,9 @@ set(MODULE_TARGETS
     chart_map
     uds_server
     status_bar
-    data_hub_api
     data_hub
     api
+    record_service
     chart_workspace
     plugin_host
     chart_dialog
@@ -116,6 +116,18 @@ install(TARGETS image_display
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}/plugins
     LIBRARY DESTINATION ${CMAKE_INSTALL_BINDIR}/plugins
 )
+install(TARGETS jlink
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}/plugins
+    LIBRARY DESTINATION ${CMAKE_INSTALL_BINDIR}/plugins
+)
+install(TARGETS fat_fish
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}/plugins
+    LIBRARY DESTINATION ${CMAKE_INSTALL_BINDIR}/plugins
+)
+install(TARGETS dynamo
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}/plugins
+    LIBRARY DESTINATION ${CMAKE_INSTALL_BINDIR}/plugins
+)
 
 # 3. 安装每个模块的头文件（直接平铺到 include/ 下，模块间需保证文件名唯一）
 install(DIRECTORY src/modules/chart/include/ DESTINATION include/chart)
@@ -128,9 +140,13 @@ install(DIRECTORY src/components/protocol/include/ DESTINATION include/protocol)
 install(DIRECTORY src/components/chart_map/include/ DESTINATION include/chart_map)
 install(DIRECTORY src/components/uds_server/include/ DESTINATION include/uds_server)
 install(DIRECTORY src/ui_widgets/status_bar/include/ DESTINATION include/status_bar)
-install(FILES src/services/data_hub/include/data_hub.h DESTINATION include/data_hub)
-install(DIRECTORY src/services/data_hub/include/api/ DESTINATION include/api)
+install(FILES
+    src/services/data_hub/include/data_hub.h
+    src/services/data_hub/include/data_hub_types.h
+    DESTINATION include/data_hub
+)
 install(DIRECTORY src/services/api/include/ DESTINATION include/api)
+install(DIRECTORY src/services/record/include/ DESTINATION include/record)
 install(DIRECTORY src/ui_widgets/chart_workspace/include/ DESTINATION include/chart_workspace)
 install(DIRECTORY src/components/plugin/include/ DESTINATION include/plugin)
 install(DIRECTORY src/ui_widgets/log_analysis/include/ DESTINATION include/log_analysis)

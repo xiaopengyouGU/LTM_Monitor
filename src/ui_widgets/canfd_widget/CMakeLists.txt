@@ -10,10 +10,12 @@ set(CMAKE_AUTOUIC_SEARCH_PATHS ${CMAKE_CURRENT_SOURCE_DIR}/ui)
 # 显式列出源文件，这是开发规范
 set(SOURCES
     src/canfd_widget.cpp
+    src/canfd_frame_model.cpp
 )
 
 set(HEADERS
     include/canfd_widget.h
+    include/canfd_frame_model.h
 )
 
 set(UI_FILES
@@ -34,13 +36,11 @@ target_include_directories(${PROJECT_NAME}
         $<INSTALL_INTERFACE:include>
 )
 
-# 链接 Qt 与 CAN-FD 业务模块（PUBLIC，头文件引用 canfd_def.h）
+# 只依赖 DataHub 对外契约，不接触具体 CAN-FD 管理器。
 target_link_libraries(${PROJECT_NAME} PUBLIC
     Qt::Core
     Qt::Widgets
-    canfd
-    record
-    uds_server
+    data_hub
 )
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE CANFD_WIDGET_LIBRARY)

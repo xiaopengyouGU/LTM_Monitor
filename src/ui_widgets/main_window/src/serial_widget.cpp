@@ -1,9 +1,8 @@
 #include "serial_widget.h"
 #include "ui_serial_widget.h"
 
-#include "serial.h"
 #include "ltm_protocol.h"
-#include "i_data_hub_service.h"
+#include "data_hub.h"
 #include "console_widget.h"
 #include "status_bar.h"
 
@@ -36,8 +35,7 @@ public:
 
     SerialWidget  *q = nullptr;
     Ui::SerialWidget *ui = nullptr;
-    SerialManager *m_manager = nullptr;
-    IDataHubService *m_hub = nullptr;    // 发送路由（可空）
+    DataHub *m_hub = nullptr;    // 发送路由（可空）
     ConsoleWidget *m_console = nullptr;
     StatusBar     *m_bar     = nullptr;
     QByteArray     m_fileData;
@@ -62,13 +60,13 @@ void SerialWidget::Private::setInfo(const QString &msg)
 // 供 ConsoleWidget 发送按钮调用：发送指令 + 周期发送
 void SerialWidget::Private::sendText(const QByteArray &data)
 {
-    if (!m_manager) return;
+    if (!m_hub) return;
     if (ui->comboProt->currentIndex() == Prot_Modbus) { // Modbus RTU 协议下不允许该接口
         setInfo("Modbus 模式下不支持 ‘发送指令’ 接口！");
         return;
     } 
-    if (m_hub) m_hub->sendText(data);                   // 服务内部根据协议模式完成路由
-    if (ui->chkSendPeriod->isChecked() && m_hub)
+    m_hub->sendText(data);                              // 服务内部根据协议模式完成路由
+    if (ui->chkSendPeriod->isChecked())
         m_hub->startPeriodSendText(data, ui->spinSendPeriod->value());
 }
 
@@ -77,7 +75,7 @@ void SerialWidget::Private::sendText(const QByteArray &data)
 // ============================================================
 void SerialWidget::Private::onProtocolChanged(int index)
 {
-    if (!m_manager) return;
+    if (!m_hub) return;
     QString str;
     if (m_hub) m_hub->setSerialProtocol(index);
     if (index == Prot_LTM)          str = "当前通讯协议 ==》LTM协议！";
@@ -177,7 +175,10 @@ void SerialWidget::Private::onSendFile()                 // 发送文件（普�
 
     while (sentBytes < m_fileData.size()) {
         const int chunkSize = qMin(PACKET_SIZE, m_fileData.size() - sentBytes);
-        if (m_manager) m_manager->send(m_fileData.mid(sentBytes, chunkSize));   // 普通串口：原始字节
+        if (m_hub) {
+            m_hub->sendRawSerial(
+                m_fileData.mid(sentBytes, chunkSize));
+        }
         sentBytes += chunkSize;
         packetIndex++;
         if (packetIndex % 100 == 0 || sentBytes >= m_fileData.size()) {
@@ -210,8 +211,7 @@ SerialWidget::~SerialWidget()
     delete pimpl;
 }
 
-void SerialWidget::connectManager(SerialManager *manager) { pimpl->m_manager = manager; }
-void SerialWidget::connectHub(IDataHubService *hub)     { pimpl->m_hub = hub; }
+void SerialWidget::connectHub(DataHub *hub)     { pimpl->m_hub = hub; }
 void SerialWidget::setConsole(ConsoleWidget *console)     { pimpl->m_console = console; }
 void SerialWidget::setStatusBar(StatusBar *bar)           { pimpl->m_bar = bar; }
 void SerialWidget::setProtocol(int index)                 { pimpl->setProtocol(index); }

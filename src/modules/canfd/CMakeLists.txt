@@ -12,7 +12,6 @@ set(SOURCES
     src/canfd_worker.cpp
     src/canfd_controller.cpp
     src/canfd_driver.cpp
-    src/canfd_frame_model.cpp
 )
 
 set(HEADERS
@@ -22,7 +21,6 @@ set(HEADERS
     include/canfd_def.h
     include/canfd_manager_private.h
     include/canfd.h
-    include/canfd_frame_model.h
     src/canfd_driver.h
 )
 

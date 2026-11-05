@@ -25,3 +25,10 @@ set_tests_properties(tst_app_runtime PROPERTIES
     TIMEOUT 30
     ENVIRONMENT "${LTM_TEST_ENVIRONMENT};QT_QPA_PLATFORM=offscreen"
 )
+
+add_test(
+    NAME tst_architecture_boundaries
+    COMMAND ${CMAKE_COMMAND}
+            -DLTM_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/check_architecture.cmake
+)

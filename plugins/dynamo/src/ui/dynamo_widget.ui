@@ -1,0 +1,342 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>DynamometerWidget</class>
+ <widget class="QWidget" name="DynamometerWidget">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>540</width>
+    <height>430</height>
+   </rect>
+  </property>
+  <property name="minimumSize">
+   <size>
+    <width>540</width>
+    <height>430</height>
+   </size>
+  </property>
+  <property name="font">
+   <font>
+    <pointsize>11</pointsize>
+   </font>
+  </property>
+  <property name="windowTitle">
+   <string>插件 - LC-6001 测功机</string>
+  </property>
+  <layout class="QGridLayout" name="gridLayout_5" rowstretch="1,2,4,1" columnstretch="0" rowminimumheight="0,0,0,0">
+   <item row="1" column="0">
+    <widget class="QGroupBox" name="groupData">
+     <property name="title">
+      <string>数据</string>
+     </property>
+     <layout class="QGridLayout" name="gridLayout_2" columnstretch="1,1,1,1">
+      <item row="1" column="1">
+       <widget class="QLineEdit" name="editSpeed"/>
+      </item>
+      <item row="1" column="3">
+       <widget class="QLineEdit" name="editPos"/>
+      </item>
+      <item row="0" column="2">
+       <widget class="QLabel" name="labPower">
+        <property name="text">
+         <string>功率（W）</string>
+        </property>
+        <property name="alignment">
+         <set>Qt::AlignmentFlag::AlignCenter</set>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="2">
+       <widget class="QLabel" name="labPos">
+        <property name="text">
+         <string>位置（°）</string>
+        </property>
+        <property name="alignment">
+         <set>Qt::AlignmentFlag::AlignCenter</set>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="0">
+       <widget class="QLabel" name="labSpeed">
+        <property name="text">
+         <string>速度（RPM）</string>
+        </property>
+        <property name="alignment">
+         <set>Qt::AlignmentFlag::AlignCenter</set>
+        </property>
+       </widget>
+      </item>
+      <item row="0" column="0">
+       <widget class="QLabel" name="labTe">
+        <property name="text">
+         <string>转矩（N.m）</string>
+        </property>
+        <property name="alignment">
+         <set>Qt::AlignmentFlag::AlignCenter</set>
+        </property>
+       </widget>
+      </item>
+      <item row="0" column="1">
+       <widget class="QLineEdit" name="editTe"/>
+      </item>
+      <item row="0" column="3">
+       <widget class="QLineEdit" name="editPower"/>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item row="2" column="0">
+    <widget class="QGroupBox" name="groupConfig">
+     <property name="title">
+      <string>配置</string>
+     </property>
+     <layout class="QGridLayout" name="gridLayout_3" columnstretch="1,1,1,1">
+      <item row="3" column="3">
+       <widget class="QLineEdit" name="editActual">
+        <property name="text">
+         <string>0.0</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="2">
+       <widget class="QLabel" name="labEndSpeed">
+        <property name="text">
+         <string>结束转速（RPM）</string>
+        </property>
+        <property name="alignment">
+         <set>Qt::AlignmentFlag::AlignCenter</set>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="2">
+       <widget class="QLabel" name="labTest">
+        <property name="text">
+         <string>电机测试</string>
+        </property>
+        <property name="alignment">
+         <set>Qt::AlignmentFlag::AlignCenter</set>
+        </property>
+       </widget>
+      </item>
+      <item row="0" column="3">
+       <widget class="QComboBox" name="comboUnit">
+        <item>
+         <property name="text">
+          <string>mN</string>
+         </property>
+        </item>
+        <item>
+         <property name="text">
+          <string>N</string>
+         </property>
+        </item>
+        <item>
+         <property name="text">
+          <string>mA</string>
+         </property>
+        </item>
+       </widget>
+      </item>
+      <item row="0" column="0">
+       <widget class="QLabel" name="labMode">
+        <property name="text">
+         <string>运行模式</string>
+        </property>
+        <property name="alignment">
+         <set>Qt::AlignmentFlag::AlignCenter</set>
+        </property>
+       </widget>
+      </item>
+      <item row="3" column="1">
+       <widget class="QLineEdit" name="editTarget">
+        <property name="text">
+         <string>0.0</string>
+        </property>
+       </widget>
+      </item>
+      <item row="0" column="2">
+       <widget class="QLabel" name="labUnit">
+        <property name="text">
+         <string>力矩单位</string>
+        </property>
+        <property name="alignment">
+         <set>Qt::AlignmentFlag::AlignCenter</set>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="3">
+       <widget class="QComboBox" name="comboTest">
+        <item>
+         <property name="text">
+          <string>自动运行</string>
+         </property>
+        </item>
+        <item>
+         <property name="text">
+          <string>手动运行</string>
+         </property>
+        </item>
+       </widget>
+      </item>
+      <item row="0" column="1">
+       <widget class="QComboBox" name="comboMode">
+        <item>
+         <property name="text">
+          <string>恒转矩输出</string>
+         </property>
+        </item>
+        <item>
+         <property name="text">
+          <string>堵转测试</string>
+         </property>
+        </item>
+       </widget>
+      </item>
+      <item row="2" column="0">
+       <widget class="QLabel" name="labStartCH">
+        <property name="text">
+         <string>起始通道</string>
+        </property>
+        <property name="alignment">
+         <set>Qt::AlignmentFlag::AlignCenter</set>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="0">
+       <widget class="QLabel" name="labStart">
+        <property name="text">
+         <string>起始转速（RPM）</string>
+        </property>
+        <property name="alignment">
+         <set>Qt::AlignmentFlag::AlignCenter</set>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="1">
+       <widget class="QSpinBox" name="spinStartSpeed">
+        <property name="maximum">
+         <number>3000</number>
+        </property>
+        <property name="value">
+         <number>5</number>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="1">
+       <widget class="QSpinBox" name="spinStartCH">
+        <property name="minimum">
+         <number>10</number>
+        </property>
+        <property name="maximum">
+         <number>28</number>
+        </property>
+        <property name="value">
+         <number>10</number>
+        </property>
+       </widget>
+      </item>
+      <item row="3" column="0">
+       <widget class="QPushButton" name="btnTarget">
+        <property name="text">
+         <string>目标值</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="3">
+       <widget class="QSpinBox" name="spinEndCH">
+        <property name="maximum">
+         <number>3000</number>
+        </property>
+        <property name="value">
+         <number>5</number>
+        </property>
+       </widget>
+      </item>
+      <item row="3" column="2">
+       <widget class="QPushButton" name="btnActual">
+        <property name="text">
+         <string>实际值</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item row="3" column="0">
+    <widget class="QGroupBox" name="groupOper">
+     <property name="title">
+      <string>操作</string>
+     </property>
+     <layout class="QGridLayout" name="gridLayout_4" columnstretch="1,1,1,1">
+      <item row="0" column="0">
+       <widget class="QPushButton" name="btnConnect">
+        <property name="text">
+         <string>连接设备</string>
+        </property>
+       </widget>
+      </item>
+      <item row="0" column="1">
+       <widget class="QPushButton" name="btnDisconnect">
+        <property name="text">
+         <string>断开设备</string>
+        </property>
+       </widget>
+      </item>
+      <item row="0" column="2">
+       <widget class="QPushButton" name="btnImport">
+        <property name="text">
+         <string>导入配置</string>
+        </property>
+       </widget>
+      </item>
+      <item row="0" column="3">
+       <widget class="QPushButton" name="btnExport">
+        <property name="text">
+         <string>导出配置</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item row="0" column="0">
+    <widget class="QGroupBox" name="groupPort">
+     <property name="title">
+      <string>端口</string>
+     </property>
+     <layout class="QGridLayout" name="gridLayout" columnstretch="1,1,1,1">
+      <item row="0" column="0">
+       <widget class="QLabel" name="labLC">
+        <property name="text">
+         <string>LC-6001</string>
+        </property>
+        <property name="alignment">
+         <set>Qt::AlignmentFlag::AlignCenter</set>
+        </property>
+       </widget>
+      </item>
+      <item row="0" column="3">
+       <widget class="QComboBox" name="comboEnc"/>
+      </item>
+      <item row="0" column="1">
+       <widget class="QComboBox" name="comboLC"/>
+      </item>
+      <item row="0" column="2">
+       <widget class="QLabel" name="labEnc">
+        <property name="text">
+         <string>编码器</string>
+        </property>
+        <property name="alignment">
+         <set>Qt::AlignmentFlag::AlignCenter</set>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

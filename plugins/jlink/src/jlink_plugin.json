@@ -1,0 +1,6 @@
+{
+  "id": "ltm.jlink",
+  "name": "J-Link 烧录",
+  "version": "1.0.0",
+  "apiVersion": 2
+}

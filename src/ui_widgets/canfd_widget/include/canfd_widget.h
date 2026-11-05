@@ -10,7 +10,9 @@
 #  define CANFD_WIDGET_EXPORT Q_DECL_IMPORT
 #endif
 
-class CanfdManager;
+class DataHub;
+class QHideEvent;
+class QShowEvent;
 
 // CAN-FD 调试界面：帧发送配置 + 帧接收表格。
 class CANFD_WIDGET_EXPORT CanfdWidget : public QWidget
@@ -20,17 +22,21 @@ public:
     explicit CanfdWidget(QWidget *parent = nullptr);
     ~CanfdWidget();
 
-    void connectManager(CanfdManager *manager);              // 绑定 CAN-FD 管理器
+    void connectHub(DataHub *hub);                   // 绑定 DataHub 服务
 
 public slots:
-    void onFrameReceived(const QList<CanfdFrameRow> &rows);  // 由中转站转发解析后的表格行
-    void onFramesSent(const QList<CanfdFrameRow> &rows);     // 中转站转发的已发送表格行（Tx 回显）
+    void onFrameReceived(const QList<DHubCanfdFrameRow> &rows);
+    void onFramesSent(const QList<DHubCanfdFrameRow> &rows);
 
 private slots:
     void on_btnSend_clicked();
     void on_btnClear_clicked();
     void on_chkStopShow_toggled(bool checked);
     void on_chkStopSend_toggled(bool checked);
+
+protected:
+    void hideEvent(QHideEvent *event) override;
+    void showEvent(QShowEvent *event) override;
 
 private:
     Q_DISABLE_COPY(CanfdWidget)

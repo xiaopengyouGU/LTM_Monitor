@@ -7,25 +7,21 @@ qt_standard_project_setup()
 
 set(SOURCES
     src/data_hub.cpp
+    src/data_hub_worker.cpp
+    src/data_hub_worker.h
 )
 
 set(HEADERS
     include/data_hub.h
 )
 
-add_library(data_hub_api SHARED
-    src/i_data_hub_service.cpp
-    include/api/i_data_hub_service.h
+add_library(data_hub_types INTERFACE)
+target_include_directories(data_hub_types
+    INTERFACE
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 )
 
-target_include_directories(data_hub_api
-    PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/api>
-        $<INSTALL_INTERFACE:include/${PROJECT_NAME}>
-)
-
-target_link_libraries(data_hub_api PUBLIC Qt::Core chart)
-target_compile_definitions(data_hub_api PRIVATE DATA_HUB_LIBRARY)
+target_link_libraries(data_hub_types INTERFACE Qt::Core chart)
 
 add_library(${PROJECT_NAME} SHARED ${SOURCES} ${HEADERS})
 
@@ -39,13 +35,12 @@ target_include_directories(${PROJECT_NAME}
 
 target_link_libraries(${PROJECT_NAME}
     PUBLIC
-        data_hub_api
+        data_hub_types
+    PRIVATE
         serial
         canfd
         ethernet
         protocol
-        data_map
-        chart_map
 )
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE DATA_HUB_LIBRARY)

@@ -2,31 +2,17 @@
 #define CANFD_FRAME_MODEL_H
 
 #include <QAbstractTableModel>
-#include <QMetaType>
-#include "canfd_def.h"
+#include "data_hub.h"
 
-// 处理后的表格行：由中转站解析生成（格式化在源头做一次），模型直接存储，
-// data() 不用实时格式化，显示零开销。
-struct CANFD_EXPORT CanfdFrameRow
-{
-    QString sysTime;      // 系统时间（HH:mm:ss.zzz）
-    QString devTime;      // 设备时间戳（0x... hex）
-    QString channel;      // 通道（1/2）
-    QString direction;    // Rx/Tx
-    QString id;           // ID（0x...）
-    QString frameFormat;  // 标准帧/扩展帧
-    QString frameType;    // 数据帧/远程帧
-    QString canfdType;    // CAN/CAN-FD/CAN-FD加速
-    QString dlc;          // DLC 码
-    QString data;         // 数据（x| xx xx）
-
-    static CanfdFrameRow fromFrame(const CanfdFrame &frame, bool isTx);   // 帧 -> 显示行
-};
-Q_DECLARE_METATYPE(CanfdFrameRow)
+#if defined(CANFD_WIDGET_LIBRARY)
+#  define CANFD_WIDGET_EXPORT Q_DECL_EXPORT
+#else
+#  define CANFD_WIDGET_EXPORT Q_DECL_IMPORT
+#endif
 
 // 帧表格模型：环形缓冲存储（预分配固定容量，写入 O(1)，超限自动覆盖最旧）。
 // 缓冲/查表/序号状态全部收敛在 Private（Pimpl）中。
-class CANFD_EXPORT CanfdFrameModel : public QAbstractTableModel
+class CANFD_WIDGET_EXPORT CanfdFrameModel : public QAbstractTableModel
 {
     Q_OBJECT
 public:
@@ -53,7 +39,7 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     QVariant headerData(int section, Qt::Orientation orientation, int role) const override;
 
-    void appendRows(const QList<CanfdFrameRow> &rows);   // 批量追加（处理后的行）
+    void appendRows(const QList<DHubCanfdFrameRow> &rows);   // 批量追加（处理后的行）
     void clear();
 
 private:

@@ -2,7 +2,7 @@
 
 #include "chart_dialog.h"
 #include "chart_manager.h"
-#include "i_data_hub_service.h"
+#include "data_hub.h"
 
 #include <QCoreApplication>
 #include <QFileInfo>
@@ -69,17 +69,17 @@ void ChartWorkspace::Private::build()
     manager->start();
 }
 
-ChartWorkspace::ChartWorkspace(IDataHubService *dataHub, QObject *parent)
+ChartWorkspace::ChartWorkspace(DataHub *dataHub, QObject *parent)
     : IChartWorkspace(parent), pimpl(new Private(this))
 {
     pimpl->build();
 
     if (dataHub) {
-        connect(dataHub, &IDataHubService::channelDataReady, this,
+        connect(dataHub, &DataHub::channelDataReady, this,
                 [this](const QList<ChannelData> &data) {
                     pimpl->manager->addData(data);
                 });
-        connect(dataHub, &IDataHubService::channelActualChanged,
+        connect(dataHub, &DataHub::channelActualChanged,
                 pimpl->dialog, &ChartDialog::do_channelValues);
     }
 }

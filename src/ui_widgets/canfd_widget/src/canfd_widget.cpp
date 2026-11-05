@@ -1,14 +1,16 @@
 #include "canfd_widget.h"
 #include "ui_canfd_widget.h"
 
-#include "canfd.h"
 #include "canfd_frame_model.h"
+#include "data_hub.h"
 
 #include <QFontMetrics>
+#include <QHideEvent>
 #include <QHeaderView>
 #include <QMessageBox>
 #include <QRegularExpression>
 #include <QScrollBar>
+#include <QShowEvent>
 
 // ============================================================
 // 私有实现（Pimpl）：UI 与全部状态收敛于此
@@ -23,13 +25,14 @@ public:
     void onClear();
     void onStopShowToggled(bool checked);
     void onStopSendToggled(bool checked);
-    void onRowsReceived(const QList<CanfdFrameRow> &rows);
-    void onRowsSent(const QList<CanfdFrameRow> &rows);
-    bool parseFrame(CanfdFrame &frame); // 从控件解析一帧
+    void onRowsReceived(const QList<DHubCanfdFrameRow> &rows);
+    void onRowsSent(const QList<DHubCanfdFrameRow> &rows);
+    bool parseFrame(DHubCanfdFrame &frame); // 从控件解析一帧
+    void updateTableVisibility();
 
     CanfdWidget     *q = nullptr;
     Ui::CanfdWidget *ui = nullptr;
-    CanfdManager    *m_manager   = nullptr;
+    DataHub *m_hub       = nullptr;
     CanfdFrameModel *m_model     = nullptr;
     bool             m_followBottom = true;   // 表格是否自动跟随最新帧
     bool             m_paused = false;        // 暂停显示
@@ -74,17 +77,19 @@ void CanfdWidget::Private::onSend()
 {
     if (ui->chkStopSend->isChecked())
         return;                       // 暂停发送中
-    CanfdFrame frame;
+    DHubCanfdFrame frame;
     if (!parseFrame(frame)) {         // 构造数据帧
         QMessageBox::warning(q, QString("发送"), QString("ID 或数据格式错误"));
         return;
     }
     // 发送任务下放 Worker：帧数 x 间隔由工作线程定时器控制，UI 只提交任务
-    if (m_manager)
-        m_manager->sendBatch(frame, ui->spinFrameCount->value(), ui->spinInterval->value(), false);
+    if (m_hub) {
+        m_hub->sendCanfdBatch(frame, ui->spinFrameCount->value(),
+                              ui->spinInterval->value(), false);
+    }
 }
 
-void CanfdWidget::Private::onRowsSent(const QList<CanfdFrameRow> &rows)
+void CanfdWidget::Private::onRowsSent(const QList<DHubCanfdFrameRow> &rows)
 {
     if (m_paused)       return;         // 暂停显示：不回显
     m_model->appendRows(rows);          // 中转站解析后的已发送行直接入表
@@ -92,7 +97,7 @@ void CanfdWidget::Private::onRowsSent(const QList<CanfdFrameRow> &rows)
         ui->tableView->scrollToBottom();
 }
 
-void CanfdWidget::Private::onRowsReceived(const QList<CanfdFrameRow> &rows)
+void CanfdWidget::Private::onRowsReceived(const QList<DHubCanfdFrameRow> &rows)
 {
     if (m_paused)       return;         // 暂停显示：丢弃
     m_model->appendRows(rows);          // 解析后的行直接入表
@@ -109,15 +114,16 @@ void CanfdWidget::Private::onClear()
 void CanfdWidget::Private::onStopShowToggled(bool checked)
 {
     m_paused = checked;
+    updateTableVisibility();
 }
 
 void CanfdWidget::Private::onStopSendToggled(bool checked)
 {
-    if (checked && m_manager)
-        m_manager->stopSend();          // 停止 Worker 发送任务
+    if (checked && m_hub)
+        m_hub->stopCanfdSend();
 }
 
-bool CanfdWidget::Private::parseFrame(CanfdFrame &frame)
+bool CanfdWidget::Private::parseFrame(DHubCanfdFrame &frame)
 {
     bool ok = false;
     const uint32_t id = ui->editId->text().trimmed().toUInt(&ok, 16);
@@ -127,7 +133,7 @@ bool CanfdWidget::Private::parseFrame(CanfdFrame &frame)
 
     const int protocol = ui->comboProtocol->currentIndex();
 
-    frame.id = CANFD_MAKE_ID(id, isExt, 0, 0);
+    frame.id = id | (isExt ? 0x80000000U : 0U);
     frame.channel = (uint8_t)ui->comboChannel->currentIndex();
     frame.isFd    =  protocol >= 1;                              // 1=CAN-FD，2=CAN-FD加速
     frame.flags   = (protocol == 2) ? 0x01U : 0U;                // CAN-FD加速，即BRS位使能
@@ -159,6 +165,12 @@ bool CanfdWidget::Private::parseFrame(CanfdFrame &frame)
     return true;
 }
 
+void CanfdWidget::Private::updateTableVisibility()
+{
+    if (m_hub)
+        m_hub->setCanfdTableVisible(q->isVisible() && !m_paused);
+}
+
 // ============================================================
 // 公共接口：委托给私有实现
 // ============================================================
@@ -174,15 +186,30 @@ CanfdWidget::~CanfdWidget()
     delete pimpl;
 }
 
-void CanfdWidget::connectManager(CanfdManager *manager)
+void CanfdWidget::connectHub(DataHub *hub)
 {
-    if (manager) pimpl->m_manager = manager;
+    if (hub) {
+        pimpl->m_hub = hub;
+        pimpl->updateTableVisibility();
+    }
 }
 
-void CanfdWidget::onFrameReceived(const QList<CanfdFrameRow> &rows) { pimpl->onRowsReceived(rows); }
-void CanfdWidget::onFramesSent(const QList<CanfdFrameRow> &rows)    { pimpl->onRowsSent(rows); }
+void CanfdWidget::onFrameReceived(const QList<DHubCanfdFrameRow> &rows) { pimpl->onRowsReceived(rows); }
+void CanfdWidget::onFramesSent(const QList<DHubCanfdFrameRow> &rows)    { pimpl->onRowsSent(rows); }
 
 void CanfdWidget::on_btnSend_clicked()      { pimpl->onSend(); }
 void CanfdWidget::on_btnClear_clicked()     { pimpl->onClear(); }
 void CanfdWidget::on_chkStopShow_toggled(bool checked) { pimpl->onStopShowToggled(checked); }
 void CanfdWidget::on_chkStopSend_toggled(bool checked) { pimpl->onStopSendToggled(checked); }
+
+void CanfdWidget::hideEvent(QHideEvent *event)
+{
+    pimpl->updateTableVisibility();
+    QWidget::hideEvent(event);
+}
+
+void CanfdWidget::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    pimpl->updateTableVisibility();
+}

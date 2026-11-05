@@ -15,6 +15,8 @@ public:
 signals:
     void serverStarted(bool success, const QString &message, quint16 port);
     void dataDropped(quint64 total);
+    void channelBatchReceived(int firstChannel,
+                              const QList<double> &values);
 
 public slots:
     void start(const ApiConfig &config);

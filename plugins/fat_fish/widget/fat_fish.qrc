@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/fat_fish">
+        <file alias="icons/fat_fish.png">icons/fat_fish.png</file>
+    </qresource>
+</RCC>

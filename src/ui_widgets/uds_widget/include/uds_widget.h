@@ -2,7 +2,7 @@
 #define UDS_WIDGET_H
 
 #include <QWidget>
-#include "canfd_def.h"
+#include "data_hub.h"
 
 #if defined(UDS_WIDGET_LIBRARY)
 #  define UDS_WIDGET_EXPORT Q_DECL_EXPORT
@@ -10,9 +10,7 @@
 #  define UDS_WIDGET_EXPORT Q_DECL_IMPORT
 #endif
 
-class CanfdManager;
-class SerialManager;
-class RecordManager;
+class DataHub;
 
 // UDS 固件升级界面：UI + CAN-FD 传输绑定。
 // 协议引擎（状态机/CRC/重试）由组件 UdsServer 承担（components/uds_server），
@@ -27,16 +25,14 @@ public:
     explicit UdsWidget(QWidget *parent = nullptr);
     ~UdsWidget();
 
-    void connectManager(CanfdManager *manager);             // 绑定 CAN-FD 管理器（发送用）
-    void connectSerialManager(SerialManager *manager);      // 绑定串口管理器（LTM 协议通道）
-    void setRecordManager(RecordManager *manager);  // 绑定日志记录模块（升级过程写入日志）
+    void connectHub(DataHub *hub);                   // 绑定统一数据服务
     void setProtocol(int index);                    // 预选协议：0=CAN-FD / 1=LTM（MainWindow 跳转时设置）
 
 signals:
     void upgradeActiveChanged(bool active);                 // 升级开始/结束（MainWindow 接中转站旁路显示）
 
 public slots:
-    void onFrameReceived(const QList<CanfdFrame> &frames);  // 由中转站 canfdRawReceived 驱动（MainWindow 连接）
+    void onFrameReceived(const QList<DHubCanfdFrame> &frames);
 
 private slots:
     void on_btnSelect_clicked();

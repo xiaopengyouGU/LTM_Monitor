@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>JLinkWidget</class>
+ <widget class="QWidget" name="JLinkWidget">
+  <property name="geometry">
+   <rect><x>0</x><y>0</y><width>760</width><height>620</height></rect>
+  </property>
+  <property name="windowTitle">
+   <string>插件 - J-Link 烧录</string>
+  </property>
+  <property name="font">
+   <font><pointsize>11</pointsize></font>
+  </property>
+  <layout class="QVBoxLayout" name="verticalLayout">
+   <item>
+    <widget class="QGroupBox" name="groupConnection">
+     <property name="title"><string>J-Link 连接</string></property>
+     <layout class="QFormLayout" name="connectionForm">
+      <item row="0" column="0"><widget class="QLabel" name="labelDevice"><property name="text"><string>目标芯片型号</string></property></widget></item>
+      <item row="0" column="1"><widget class="QComboBox" name="comboDevice"><property name="editable"><bool>true</bool></property></widget></item>
+      <item row="1" column="0"><widget class="QLabel" name="labelInterface"><property name="text"><string>调试接口</string></property></widget></item>
+      <item row="1" column="1"><widget class="QComboBox" name="comboInterface"/></item>
+      <item row="2" column="0"><widget class="QLabel" name="labelSpeed"><property name="text"><string>接口速度</string></property></widget></item>
+      <item row="2" column="1"><widget class="QSpinBox" name="spinSpeed"><property name="minimum"><number>100</number></property><property name="maximum"><number>15000</number></property><property name="singleStep"><number>100</number></property><property name="value"><number>4000</number></property><property name="suffix"><string> kHz</string></property></widget></item>
+      <item row="3" column="0" colspan="2"><widget class="QPushButton" name="btnConnect"><property name="text"><string>连接并识别</string></property></widget></item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="groupStatus">
+     <property name="title"><string>连接信息</string></property>
+     <layout class="QVBoxLayout" name="statusLayout">
+      <item><widget class="QLabel" name="labConnectState"><property name="text"><string>未连接</string></property></widget></item>
+      <item><widget class="QLabel" name="labDebugger"><property name="text"><string>调试器：--</string></property></widget></item>
+      <item><widget class="QLabel" name="labDeviceName"><property name="text"><string>Device Name：--</string></property></widget></item>
+      <item><widget class="QLabel" name="labIdCode"><property name="text"><string>IDCODE：--</string></property></widget></item>
+      <item><widget class="QLabel" name="labCoreInfo"><property name="text"><string>内核：--</string></property></widget></item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="groupFlash">
+     <property name="title"><string>HEX 烧录</string></property>
+     <layout class="QVBoxLayout" name="flashLayout">
+      <item>
+       <layout class="QHBoxLayout" name="hexRow">
+        <item><widget class="QLineEdit" name="editHexPath"><property name="placeholderText"><string>选择 .hex 固件文件</string></property></widget></item>
+        <item><widget class="QToolButton" name="btnBrowseHex"><property name="text"><string>浏览</string></property></widget></item>
+       </layout>
+      </item>
+      <item><widget class="QPushButton" name="btnFlash"><property name="text"><string>烧录 HEX</string></property></widget></item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QPlainTextEdit" name="plainTextLog">
+     <property name="readOnly"><bool>true</bool></property>
+     <property name="placeholderText"><string>J-Link 操作日志</string></property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

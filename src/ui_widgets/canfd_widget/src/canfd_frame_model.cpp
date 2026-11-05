@@ -1,7 +1,5 @@
 #include "canfd_frame_model.h"
 
-#include <QDateTime>
-
 // ============================================================
 // 私有实现（Pimpl）：环形缓冲/字段查表/序号状态收敛于此
 // ============================================================
@@ -18,16 +16,16 @@ public:
     QVariant data(const QModelIndex &index, int role) const;
     QVariant headerData(int section, Qt::Orientation orientation, int role) const;
     void removeOldest(int removed);
-    void appendNew(const QList<CanfdFrameRow> &rows, int n);
+    void appendNew(const QList<DHubCanfdFrameRow> &rows, int n);
     void clear();
 
     struct Row
     {
-        CanfdFrameRow row;
+        DHubCanfdFrameRow row;
         QString       seqStr;        // 序号（入表时预格式化，显示零加工）
     };
 
-    static const QString CanfdFrameRow::*const s_fields[CanfdFrameModel::Col_Count];  // 列 -> 字段查表
+    static const QString DHubCanfdFrameRow::*const s_fields[CanfdFrameModel::Col_Count];
 
     QList<Row>  m_buf;          // 环形缓冲（预分配固定容量）
     int         m_capacity = 10000;
@@ -36,19 +34,19 @@ public:
     quint64     m_seq = 0;
 };
 
-// 列 -> CanfdFrameRow 字段查表（Col_Index 单独处理）
-const QString CanfdFrameRow::*const CanfdFrameModel::Private::s_fields[CanfdFrameModel::Col_Count] = {
+// 列 -> 数据行字段查表（Col_Index 单独处理）
+const QString DHubCanfdFrameRow::*const CanfdFrameModel::Private::s_fields[CanfdFrameModel::Col_Count] = {
     nullptr,                              // Col_Index
-    &CanfdFrameRow::sysTime,              // Col_SysTime
-    &CanfdFrameRow::devTime,              // Col_DevTime
-    &CanfdFrameRow::channel,              // Col_Channel
-    &CanfdFrameRow::direction,            // Col_Direction
-    &CanfdFrameRow::id,                   // Col_Id
-    &CanfdFrameRow::frameFormat,          // Col_FrameFormat
-    &CanfdFrameRow::frameType,            // Col_FrameType
-    &CanfdFrameRow::canfdType,            // Col_CANFD
-    &CanfdFrameRow::dlc,                  // Col_Dlc
-    &CanfdFrameRow::data,                 // Col_Data
+    &DHubCanfdFrameRow::sysTime,
+    &DHubCanfdFrameRow::devTime,
+    &DHubCanfdFrameRow::channel,
+    &DHubCanfdFrameRow::direction,
+    &DHubCanfdFrameRow::id,
+    &DHubCanfdFrameRow::frameFormat,
+    &DHubCanfdFrameRow::frameType,
+    &DHubCanfdFrameRow::canfdType,
+    &DHubCanfdFrameRow::dlc,
+    &DHubCanfdFrameRow::data,
 };
 
 int CanfdFrameModel::Private::rowCount(const QModelIndex &parent) const
@@ -118,7 +116,7 @@ void CanfdFrameModel::Private::removeOldest(int removed)
     m_count -= removed;
 }
 
-void CanfdFrameModel::Private::appendNew(const QList<CanfdFrameRow> &rows, int n)
+void CanfdFrameModel::Private::appendNew(const QList<DHubCanfdFrameRow> &rows, int n)
 {
     for (int i = 0; i < n; i++) {
         int idx = m_head + m_count;              // m_head + m_count < 2*capacity，减法即可
@@ -167,7 +165,7 @@ QVariant CanfdFrameModel::headerData(int section, Qt::Orientation orientation, i
     return pimpl->headerData(section, orientation, role);
 }
 
-void CanfdFrameModel::appendRows(const QList<CanfdFrameRow> &rows)
+void CanfdFrameModel::appendRows(const QList<DHubCanfdFrameRow> &rows)
 {
     if (rows.isEmpty() || pimpl->m_capacity <= 0) return;
     const int n = qMin(rows.size(), pimpl->m_capacity);
@@ -191,107 +189,4 @@ void CanfdFrameModel::clear()
     beginResetModel();
     pimpl->clear();
     endResetModel();
-}
-
-// ============================================================
-// 内部实现（帧 -> 显示行）
-// ============================================================
-static int dlcOf(int len)
-{
-    if (len <= 8)  return len;
-    int dlc = 8 + ((len - 8 + 3) >> 2);         // 位运算，性能更好
-    if (dlc > 15) dlc = 15;
-    return dlc;
-}
-
-static const QString s_dlcStr[16] = {
-    QStringLiteral("0"),  QStringLiteral("1"),  QStringLiteral("2"),  QStringLiteral("3"),
-    QStringLiteral("4"),  QStringLiteral("5"),  QStringLiteral("6"),  QStringLiteral("7"),
-    QStringLiteral("8"),  QStringLiteral("9"),  QStringLiteral("10"), QStringLiteral("11"),
-    QStringLiteral("12"), QStringLiteral("13"), QStringLiteral("14"), QStringLiteral("15")
-};
-
-static const char kHexTable[] = "0123456789ABCDEF";
-
-static QString toHexTime(quint64 v)
-{
-    char buf[17];
-    int n = 0;
-    do {
-        buf[n++] = kHexTable[v & 0xF];
-        v >>= 4;
-    } while (v);
-    QString s(n, QLatin1Char('0'));
-    for (int i = 0; i < n; i++)
-        s[i] = QLatin1Char(buf[n - 1 - i]);
-    return s;
-}
-
-static QString toHexFixed(quint64 v, int digits)
-{
-    QString s(digits, QLatin1Char('0'));
-    for (int i = digits - 1; i >= 0; i--) {
-        s[i] = QLatin1Char(kHexTable[v & 0xF]);
-        v >>= 4;
-    }
-    return s;
-}
-
-static QString toHexId(quint32 v)
-{
-    char buf[9];
-    int n = 0;
-    do {
-        buf[n++] = kHexTable[v & 0xF];
-        v >>= 4;
-    } while (v);
-    QString s(n, QLatin1Char('0'));
-    for (int i = 0; i < n; i++)
-        s[i] = QLatin1Char(buf[n - 1 - i]);
-    return s;
-}
-
-static QString dataToHex(const CanfdFrame &frame)
-{
-    QString hex;
-    hex.reserve(frame.len * 3 + 4);
-    const int len = frame.len;
-    if (len >= 10)
-        hex += QLatin1Char('0' + len / 10);
-    hex += QLatin1Char('0' + len % 10);
-    hex += QLatin1String("| ");
-    for (int i = 0; i < len; i++) {
-        if (i > 0)
-            hex += QLatin1Char(' ');
-        const quint8 b = (quint8)frame.data.at(i);
-        hex += QLatin1Char(kHexTable[b >> 4]);
-        hex += QLatin1Char(kHexTable[b & 0xF]);
-    }
-    return hex;
-}
-
-CanfdFrameRow CanfdFrameRow::fromFrame(const CanfdFrame &frame, bool isTx)
-{
-    CanfdFrameRow r;
-    r.sysTime = (frame.timestampEpochMs <= 0)
-                ? QStringLiteral("-")
-                : QDateTime::fromMSecsSinceEpoch(frame.timestampEpochMs).toString(QStringLiteral("HH:mm:ss.zzz"));
-    r.devTime = (frame.timestampUs == 0)
-                ? QStringLiteral("-")
-                : QStringLiteral("0x") + toHexTime(frame.timestampUs);
-    r.channel = (frame.channel == 0) ? QStringLiteral("1") : QStringLiteral("2");
-    r.direction = isTx ? QStringLiteral("Tx") : QStringLiteral("Rx");
-    r.id = QStringLiteral("0x") + toHexId(frame.rawId());
-    r.frameFormat = frame.isEff() ? QStringLiteral("扩展帧") : QStringLiteral("标准帧");
-    r.frameType   = frame.isRtr() ? QStringLiteral("远程帧") : QStringLiteral("数据帧");
-    if (!frame.isFd)
-        r.canfdType = QStringLiteral("CAN");
-    else if (frame.brs())
-        r.canfdType = QStringLiteral("CAN-FD加速");
-    else
-        r.canfdType = QStringLiteral("CAN-FD");
-    r.dlc = s_dlcStr[dlcOf(frame.len)];
-    r.data = dataToHex(frame);
-
-    return r;
 }

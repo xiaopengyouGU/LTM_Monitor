@@ -75,7 +75,7 @@ private:
     int m_channelCount;                         // 实际通道数
     std::array<InternalChannel, MAX_CHANNEL_NUMS> m_channels;// 数组（管理所有通道数据）
     QReadWriteLock m_rwLock;                    // 写入互斥锁
-    std::atomic<double> m_baseTimestamp{-1.0};  // 基准时间戳（s），epoch时间（原子，跨线程安全）
+    std::atomic<double> m_baseTimestamp{-1.0};  // 单调时钟基准（s，原子，跨线程安全）
     std::atomic<qint64> m_dataVersion{0};       // 数据版本号（写入/清空递增），刷新去重用
 };
 

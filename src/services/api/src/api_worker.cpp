@@ -1,16 +1,19 @@
 #include "api_worker.h"
 
-#include <QDateTime>
 #include <QHostAddress>
 #include <QHttpServer>
 #include <QHttpServerRequest>
 #include <QHttpServerResponse>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonParseError>
 #include <QSet>
 #include <QUrlQuery>
 
+#include <algorithm>
 #include <cmath>
+#include <deque>
 
 class ApiWorker::Private
 {
@@ -25,7 +28,6 @@ public:
     struct Batch
     {
         quint64 sequence = 0;
-        qint64 receivedMs = 0;
         QList<ChannelData> channels;
     };
 
@@ -36,9 +38,11 @@ public:
     QHttpServerResponse latest(const QHttpServerRequest &request) const;
     QHttpServerResponse data(const QHttpServerRequest &request) const;
     QHttpServerResponse channels() const;
+    QHttpServerResponse writeChannelBatch(const QHttpServerRequest &request);
 
     bool parseChannels(const QUrlQuery &query, QSet<int> *result,
                        QString *error) const;
+    bool channelWriteAllowed() const;
     QJsonObject batchJson(const Batch &batch, const QSet<int> &filter) const;
     QHttpServerResponse json(const QJsonObject &object,
                              QHttpServerResponse::StatusCode status
@@ -47,7 +51,7 @@ public:
     ApiWorker *owner = nullptr;
     QHttpServer *server = nullptr;
     ApiConfig config;
-    QList<Batch> batches;
+    std::deque<Batch> batches; // 有界缓存从头部淘汰，避免整段搬移
     QMap<int, ChannelState> latestChannels;
     quint64 latestSequence = 0;
     quint64 droppedBatches = 0;
@@ -93,6 +97,12 @@ void ApiWorker::Private::setupRoutes(QHttpServer *httpServer)
     httpServer->route(
         QStringLiteral("/api/v1/channels"), QHttpServerRequest::Method::Get,
         [this]() { return channels(); });
+    httpServer->route(
+        QStringLiteral("/api/v1/channels/batch"),
+        QHttpServerRequest::Method::Post,
+        [this](const QHttpServerRequest &request) {
+            return writeChannelBatch(request);
+        });
 }
 
 QHttpServerResponse ApiWorker::Private::health() const
@@ -102,13 +112,12 @@ QHttpServerResponse ApiWorker::Private::health() const
     response["status"] = QStringLiteral("ok");
     response["port"] = int(listenPort);
     response["latest_cursor"] = qint64(latestSequence);
-    response["buffered_batches"] = batches.size();
-    response["dropped_batches"] = qint64(droppedBatches);
+    response["buffered_batches"] = int(batches.size());
+    response["dropped_batches"]  = qint64(droppedBatches);
     return json(response);
 }
 
-QHttpServerResponse ApiWorker::Private::latest(
-    const QHttpServerRequest &request) const
+QHttpServerResponse ApiWorker::Private::latest(const QHttpServerRequest &request) const
 {
     QSet<int> filter;
     QString error;
@@ -118,19 +127,18 @@ QHttpServerResponse ApiWorker::Private::latest(
     QJsonObject response;
     response["schema"] = QStringLiteral("ltm.channels.v1");
     response["latest_cursor"] = qint64(latestSequence);
-    response["next_cursor"] = qint64(latestSequence);
+    response["next_cursor"]   = qint64(latestSequence);
     response["data_gap"] = false;
     response["has_more"] = false;
 
     QJsonArray result;
-    if (!batches.isEmpty())
-        result.append(batchJson(batches.last(), filter));
+    if (!batches.empty())
+        result.append(batchJson(batches.back(), filter));
     response["batches"] = result;
     return json(response);
 }
 
-QHttpServerResponse ApiWorker::Private::data(
-    const QHttpServerRequest &request) const
+QHttpServerResponse ApiWorker::Private::data(const QHttpServerRequest &request) const
 {
     const QUrlQuery query = request.query();
     QString error;
@@ -155,36 +163,44 @@ QHttpServerResponse ApiWorker::Private::data(
     if (!parseChannels(query, &filter, &error))
         return json({{"error", error}}, QHttpServerResponse::StatusCode::BadRequest);
 
-    const quint64 firstSequence = batches.isEmpty()
+    const quint64 firstSequence = batches.empty()
                                       ? latestSequence + 1
-                                      : batches.first().sequence;
+                                      : batches.front().sequence;
     const bool gap = hasAfter && afterSequence < latestSequence
-                     && !batches.isEmpty()
+                     && !batches.empty()
                      && firstSequence > afterSequence + 1;
 
     QJsonArray array;
     quint64 nextCursor = hasAfter ? afterSequence : 0;
     int scanned = 0;
-    for (const Batch &batch : batches) {
-        if (hasAfter && batch.sequence <= afterSequence)
-            continue;
+    auto it = batches.begin();
+    if (hasAfter) {
+        // 序号单调递增，直接用二分跳过游标之前的历史批次。
+        it = std::upper_bound(
+            batches.begin(), batches.end(), afterSequence,
+            [](quint64 sequence, const Batch &batch) {
+                return sequence < batch.sequence;
+            });
+    }
+    for (; it != batches.end(); ++it) {
         if (scanned >= limit)
             break;
+        const Batch &batch = *it;
         array.append(batchJson(batch, filter));
         nextCursor = batch.sequence;
         ++scanned;
     }
-    if (!hasAfter && batches.isEmpty())
+    if (!hasAfter && batches.empty())
         nextCursor = latestSequence;
 
     QJsonObject response;
     response["schema"] = QStringLiteral("ltm.channels.v1");
-    response["first_cursor"] = qint64(firstSequence);
+    response["first_cursor"]  = qint64(firstSequence);
     response["latest_cursor"] = qint64(latestSequence);
-    response["next_cursor"] = qint64(nextCursor);
+    response["next_cursor"]   = qint64(nextCursor);
     response["has_more"] = latestSequence > nextCursor;
     response["data_gap"] = gap;
-    response["batches"] = array;
+    response["batches"]  = array;
     return json(response);
 }
 
@@ -199,13 +215,81 @@ QHttpServerResponse ApiWorker::Private::channels() const
          it != latestChannels.constEnd(); ++it) {
         QJsonObject channel;
         channel["channel"] = it.key();
-        channel["time"] = finiteNumber(it.value().time);
+        channel["time"]  = finiteNumber(it.value().time);
         channel["value"] = finiteNumber(it.value().value);
         channel["batch_seq"] = qint64(it.value().sequence);
         array.append(channel);
     }
     response["channels"] = array;
     return json(response);
+}
+
+QHttpServerResponse ApiWorker::Private::writeChannelBatch(
+    const QHttpServerRequest &request)
+{
+    if (!channelWriteAllowed()) {
+        return json({{"error", QStringLiteral("通道写入未启用")}},
+                    QHttpServerResponse::StatusCode::Forbidden);
+    }
+
+    QJsonParseError parseError;
+    const QJsonDocument document =
+        QJsonDocument::fromJson(request.body(), &parseError);
+    if (parseError.error != QJsonParseError::NoError
+        || !document.isObject()) {
+        return json({{"error", QStringLiteral("请求体必须是 JSON 对象")}},
+                    QHttpServerResponse::StatusCode::BadRequest);
+    }
+
+    const QJsonObject object = document.object();
+    const QJsonValue firstValue  = object.value(QStringLiteral("first_channel"));
+    const QJsonValue valuesValue = object.value(QStringLiteral("values"));
+    if (!firstValue.isDouble() || !valuesValue.isArray()
+        || std::floor(firstValue.toDouble()) != firstValue.toDouble()) {
+        return json(
+            {{"error", QStringLiteral("需要 first_channel 和 values 数组")}},
+            QHttpServerResponse::StatusCode::BadRequest);
+    }
+
+    const int firstChannel = firstValue.toInt(-1);
+    const QJsonArray array = valuesValue.toArray();
+    if (firstChannel < 0 || array.isEmpty()
+        || firstChannel + array.size() > MAX_CHANNEL_SIZE) {
+        return json(
+            {{"error", QStringLiteral("通道范围超过 0..%1")
+                           .arg(MAX_CHANNEL_SIZE - 1)}},
+            QHttpServerResponse::StatusCode::BadRequest);
+    }
+
+    QList<double> values;
+    values.reserve(array.size());
+    for (const QJsonValue &value : array) {
+        if (value.isNull())
+            values.append(qQNaN());
+        else if (value.isDouble())
+            values.append(value.toDouble());
+        else {
+            return json(
+                {{"error", QStringLiteral("values 只能包含数字或 null")}},
+                QHttpServerResponse::StatusCode::BadRequest);
+        }
+    }
+
+    emit owner->channelBatchReceived(firstChannel, values);
+    return json({{"accepted", true},
+                 {"first_channel", firstChannel},
+                 {"count", values.size()}},
+                QHttpServerResponse::StatusCode::Accepted);
+}
+
+bool ApiWorker::Private::channelWriteAllowed() const
+{
+    QHostAddress address;
+    const bool loopbackAddress =
+        config.listenAddress == QStringLiteral("localhost")
+        || (address.setAddress(config.listenAddress)
+            && address.isLoopback());
+    return config.allowChannelWrite && loopbackAddress;
 }
 
 bool ApiWorker::Private::parseChannels(const QUrlQuery &query, QSet<int> *result,
@@ -237,7 +321,6 @@ QJsonObject ApiWorker::Private::batchJson(const Batch &batch,
 {
     QJsonObject object;
     object["sequence"] = qint64(batch.sequence);
-    object["received_ms"] = qint64(batch.receivedMs);
 
     QJsonArray channelsArray;
     for (const ChannelData &data : batch.channels) {
@@ -261,8 +344,7 @@ QJsonObject ApiWorker::Private::batchJson(const Batch &batch,
     return object;
 }
 
-QHttpServerResponse ApiWorker::Private::json(
-    const QJsonObject &object, QHttpServerResponse::StatusCode status) const
+QHttpServerResponse ApiWorker::Private::json(const QJsonObject &object, QHttpServerResponse::StatusCode status) const
 {
     QHttpServerResponse response(object, status);
     response.setHeader("Cache-Control", "no-store");
@@ -285,6 +367,9 @@ void ApiWorker::start(const ApiConfig &config)
     if (pimpl->server)
         return;
 
+    pimpl->config = config;
+    pimpl->config.maxBatches = qMax(1, config.maxBatches);
+
     auto *server = new QHttpServer(this);
     pimpl->setupRoutes(server);
     QHostAddress address;
@@ -303,8 +388,6 @@ void ApiWorker::start(const ApiConfig &config)
         return;
     }
 
-    pimpl->config = config;
-    pimpl->config.maxBatches = qMax(1, config.maxBatches);
     pimpl->server = server;
     pimpl->listenPort = port;
     emit serverStarted(true, QStringLiteral("API 服务已启动"), port);
@@ -326,9 +409,8 @@ void ApiWorker::appendChannelData(const QList<ChannelData> &data)
 
     Private::Batch batch;
     batch.sequence = ++pimpl->latestSequence;
-    batch.receivedMs = QDateTime::currentMSecsSinceEpoch();
     batch.channels = data;
-    pimpl->batches.append(batch);
+    pimpl->batches.push_back(batch);
 
     for (const ChannelData &channel : data) {
         if (channel.times.isEmpty() || channel.values.isEmpty())
@@ -340,8 +422,8 @@ void ApiWorker::appendChannelData(const QList<ChannelData> &data)
         pimpl->latestChannels.insert(channel.channel, state);
     }
 
-    while (pimpl->batches.size() > pimpl->config.maxBatches) {
-        pimpl->batches.removeFirst();
+    while (int(pimpl->batches.size()) > pimpl->config.maxBatches) {
+        pimpl->batches.pop_front();
         ++pimpl->droppedBatches;
     }
     if (pimpl->droppedBatches == 1

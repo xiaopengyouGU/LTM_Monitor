@@ -2,7 +2,7 @@
 project(log_analysis LANGUAGES CXX)
 
 # 查找 Qt 组件，最低版本要求6.2
-find_package(Qt6 6.2 REQUIRED COMPONENTS Core Widgets Sql)
+find_package(Qt6 6.2 REQUIRED COMPONENTS Core Widgets)
 
 qt_standard_project_setup()
 set(CMAKE_AUTORCC ON)                   #编译资源文件，显示图标
@@ -37,8 +37,7 @@ target_include_directories(${PROJECT_NAME}
 target_link_libraries(${PROJECT_NAME}   PUBLIC
         Qt::Core
         Qt::Widgets
-        Qt::Sql
-        record                       #上层CMakeLists保证了引入chart,不用再find_package
+        record_service
 )
 
 # 添加资源文件
