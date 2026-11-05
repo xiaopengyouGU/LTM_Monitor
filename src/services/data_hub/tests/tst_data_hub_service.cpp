@@ -1,6 +1,7 @@
 #include "data_hub.h"
 #include "data_hub_worker.h"
 #include "canfd.h"
+#include "justfloat_protocol.h"
 #include "ltm_protocol.h"
 
 #include <QSignalSpy>
@@ -16,7 +17,10 @@ private slots:
     void startsAndStopsOwnedTransports();
     void emitsOneCompleteChannelBatch();
     void usesTransportSpecificTimeSteps();
+    void keepsSourceSwitchTimestampsMonotonic();
     void batchesChannelSamplesWithinWindow();
+    void decodesFragmentedVofaJustFloat();
+    void decodesStickyJustFloatFrames();
     void formatsCanfdRowsOnlyWhenVisible();
     void dropsOldestCanfdFramesWhenBufferIsFull();
     void leavesOrdinaryCanfdFramesOutOfChannelData();
@@ -98,6 +102,27 @@ void DHubServiceTest::usesTransportSpecificTimeSteps()
     QVERIFY(serialTimes.at(1) - serialTimes.at(0) >= 0.0025);
 }
 
+void DHubServiceTest::keepsSourceSwitchTimestampsMonotonic()
+{
+    DHubWorker hub;
+    QSignalSpy spy(&hub, &DHubWorker::channelDataReady);
+    hub.publishChannelBatch(0, {1.0});
+    QCOMPARE(spy.count(), 1);
+    const double externalTime =
+        qvariant_cast<QList<ChannelData>>(spy.takeFirst().at(0))
+            .first().times.first();
+
+    QTest::qWait(20);
+    hub.setSerialProtocol(Prot_VOFA);
+    hub.do_serialDataUpdated(
+        QByteArray::fromHex("000000400000807F"));
+    QCOMPARE(spy.count(), 1);
+    const double serialTime =
+        qvariant_cast<QList<ChannelData>>(spy.takeFirst().at(0))
+            .first().times.first();
+    QVERIFY(serialTime >= externalTime + 0.015);
+}
+
 void DHubServiceTest::batchesChannelSamplesWithinWindow()
 {
     const float values[] = {1.0f};
@@ -119,6 +144,44 @@ void DHubServiceTest::batchesChannelSamplesWithinWindow()
     QCOMPARE(batch.size(), 1);
     QCOMPARE(batch.first().times.size(), 4);
     QCOMPARE(batch.first().values.size(), 4);
+}
+
+void DHubServiceTest::decodesFragmentedVofaJustFloat()
+{
+    DHubWorker hub;
+    hub.setSerialProtocol(Prot_VOFA);
+    QSignalSpy spy(&hub, &DHubWorker::channelDataReady);
+    const QByteArray frame = QByteArray::fromHex(
+        "0000803F000020400000807F");
+
+    hub.do_serialDataUpdated(frame.left(frame.size() - 2));
+    QCOMPARE(spy.count(), 0);
+    hub.do_serialDataUpdated(frame.right(2));
+    QCOMPARE(spy.count(), 1);
+
+    const QList<ChannelData> batch =
+        qvariant_cast<QList<ChannelData>>(spy.takeFirst().at(0));
+    QCOMPARE(batch.size(), 2);
+    QCOMPARE(batch.at(0).channel, 0);
+    QCOMPARE(batch.at(0).values.first(), 1.0);
+    QCOMPARE(batch.at(1).channel, 1);
+    QCOMPARE(batch.at(1).values.first(), 2.5);
+    QCOMPARE(batch.at(0).times.first(), batch.at(1).times.first());
+}
+
+void DHubServiceTest::decodesStickyJustFloatFrames()
+{
+    JustFloatProtocol protocol;
+    const QByteArray frame = QByteArray::fromHex(
+        "0000803F000020400000807F");
+    protocol.receive(frame + frame);
+
+    QList<double> values;
+    QVERIFY(protocol.process(values));
+    QCOMPARE(values, QList<double>({1.0, 2.5}));
+    QVERIFY(protocol.process(values));
+    QCOMPARE(values, QList<double>({1.0, 2.5}));
+    QVERIFY(!protocol.process(values));
 }
 
 void DHubServiceTest::formatsCanfdRowsOnlyWhenVisible()

@@ -1,14 +1,14 @@
 cmake_minimum_required(VERSION 3.19)
 project(protocol VERSION 1.0.0 LANGUAGES CXX)
 
-# 协议解析组件：LTM / Modbus 共用环形缓冲，与介质无关
-# 对外提供 LtmProtocol / ModbusProtocol（Pimpl），内部采用 RingBuffer
+# 协议解析组件：LTM、Modbus、VOFA+ JustFloat 与介质解耦。
 find_package(Qt6 6.2 REQUIRED COMPONENTS Core)
 
 qt_standard_project_setup()
 
 set(SOURCES
     src/ring_buffer.cpp
+    src/justfloat_protocol.cpp
     src/ltm_protocol.cpp
     src/modbus_protocol.cpp
     src/modbus_master.cpp
@@ -16,6 +16,7 @@ set(SOURCES
 
 set(HEADERS
     include/ltm_protocol.h
+    include/justfloat_protocol.h
     include/modbus_protocol.h
     include/modbus_master.h
     src/ring_buffer.h

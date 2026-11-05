@@ -194,6 +194,8 @@ void MainWindow::Private::build()
 
     buildOthers();
     connectDataHub();
+    if (serialWidget)
+        ui->toolBox->setCurrentIndex(ui->toolBox->indexOf(serialWidget));
     showChartPage(chartWorkspace ? chartWorkspace->currentView() : 0);
 }
 
@@ -439,7 +441,6 @@ void MainWindow::Private::buildOthers()
     if (pidWidget) {
         pidWidget->setStatusBar(status);
         ui->toolBox->insertItem(0, pidWidget, "PID调试");
-        ui->toolBox->setCurrentIndex(0);
     }
 
     ui->actTerminalUtf8->setCheckable(true);

@@ -20,7 +20,7 @@ ui_widgets
 └── 其它业务 Widget
 
 components
-├── protocol            LTM、Modbus 等协议能力
+├── protocol            LTM、Modbus、VOFA+ JustFloat 等协议能力
 ├── data_map            DBC / JSON 位解析
 ├── chart_map           数据源信号到图表通道的映射
 ├── uds_server          UDS 升级协议引擎

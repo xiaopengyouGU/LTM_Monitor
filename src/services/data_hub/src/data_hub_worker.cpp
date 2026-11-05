@@ -2,8 +2,8 @@
 #include "serial.h"
 #include "canfd.h"
 #include "ethernet.h"
+#include "justfloat_protocol.h"
 #include "ltm_protocol.h"
-#include "modbus_master.h"
 
 #include <cstring>
 #include <QDateTime>
@@ -78,9 +78,6 @@ DHubCanfdFrameRow toFrameRow(const CanfdFrame &frame, bool isTx)
 
     thread_local qint64 cachedEpochMs = -1;
     thread_local QString cachedSysTime;
-    thread_local quint32 cachedRawId = 0;
-    thread_local bool hasCachedId = false;
-    thread_local QString cachedId;
 
     DHubCanfdFrameRow row;
     if (frame.timestampEpochMs <= 0) {
@@ -97,13 +94,7 @@ DHubCanfdFrameRow toFrameRow(const CanfdFrame &frame, bool isTx)
                                          : toHexPrefixed(frame.timestampUs);
     row.channel = frame.channel == 0 ? QStringLiteral("1") : QStringLiteral("2");
     row.direction = isTx ? QStringLiteral("Tx") : QStringLiteral("Rx");
-    const quint32 rawId = frame.rawId();
-    if (!hasCachedId || rawId != cachedRawId) {
-        cachedRawId = rawId;
-        cachedId = toHexPrefixed(rawId);
-        hasCachedId = true;
-    }
-    row.id = cachedId;
+    row.id = toHexPrefixed(frame.rawId());
     row.frameFormat = frame.isEff() ? QStringLiteral("扩展帧") : QStringLiteral("标准帧");
     row.frameType = frame.isRtr() ? QStringLiteral("远程帧")   : QStringLiteral("数据帧");
     row.canfdType = !frame.isFd ? QStringLiteral("CAN")
@@ -186,9 +177,11 @@ public:
     void do_canfdDrain();                                       // 排水：解码并写入图表
     void appendCanfdFrame(const CanfdFrame &frame, int &dropped);
     void handleLtmFrame(uint8_t type, const QByteArray &data, qint64 canfdTsUs = -1, bool ethernetSource = false);  // LTM 帧统一处理；网口使用独立主机时间基准
+    double nextHostFrameTime(bool ethernetSource, double nowMs);
     void appendChannelSample(int channel, double time, double value);
     void maybeFlushChannelBatch(double nowMs);
     void flushChannelBatch();
+    void notifyUiValues(double nowMs);
     void notifyChannelActuals(double nowMs);
     void connectTransports();
 
@@ -213,8 +206,8 @@ public:
     LtmProtocol         ltmCanfd;          // LTM-over-CANFD：0x100 载荷重组解析（components 公共组件）
     LtmProtocol         ltmSerial;         // 串口 LTM 帧解析（上层组合点）
     LtmProtocol         ltmEthernet;       // 网口 LTM 帧解析（与串口状态隔离）
-    int                 m_serialProtocol = Prot_LTM;  // 串口协议模式（LTM/普通/Modbus）
-    ModbusMaster       *m_modbusMaster   = nullptr;   // Modbus 主站事务器
+    JustFloatProtocol    justFloat;        // VOFA+ JustFloat 流解析
+    int                 m_serialProtocol = Prot_LTM;  // 串口协议模式
     QTimer             *m_periodLtmTimer = nullptr;   // LTM 周期发送定时器（双通道路由）
     uint8_t             m_periodLtmType  = 0;
     QByteArray          m_periodLtmData;
@@ -226,8 +219,9 @@ public:
     EthernetManager    *m_ethernet = nullptr;
     bool                m_serialOnline = false;
     bool                m_ethernetOnline = false;
-    qint64              m_baseUs = -1;     // CANFD 相对时间基准（设备 µs）：首帧到达时刻，图表不再用 Epoch
-    double              m_externalBaseMs = -1.0; // 插件批量通道的统一时间基准
+    double              m_timeBaseMs = 0.0;    // DataHub 所有数据源共用的单调时间基准
+    double              m_canfdTimeOffsetSec = 0.0;
+    bool                m_canfdTimeInitialized = false;
 
     // 节流/时间状态
     double              m_serialMyTime = 0.0;      // 串口帧内部时间（多通道同步）
@@ -259,7 +253,8 @@ DHubWorker::DHubWorker(QObject *parent) : QObject(parent), pimpl(new Private(thi
     pimpl->m_pendingChannels.resize(Private::CURVES_SIZE);
     for (int channel = 0; channel < Private::CURVES_SIZE; ++channel)
         pimpl->m_pendingChannels[channel].channel = channel;
-    pimpl->m_serialTsLast = steadyMs();
+    pimpl->m_timeBaseMs = steadyMs();
+    pimpl->m_serialTsLast = pimpl->m_timeBaseMs;
     pimpl->m_channelActualTsLast = pimpl->m_serialTsLast;
     pimpl->m_canBuf.resize(Private::CANFD_BUF_MAX);
     pimpl->m_canDrainBuf.resize(Private::CANFD_BUF_MAX);
@@ -289,10 +284,6 @@ void DHubWorker::Private::initialize()
     m_serial = new SerialManager(hub);
     m_canfd = new CanfdManager(hub);
     m_ethernet = new EthernetManager(hub);
-    m_modbusMaster = new ModbusMaster(hub);
-    m_modbusMaster->setSendCallback([this](const QByteArray &bytes) {
-        if (m_serial)   m_serial->send(bytes);
-    });
 
     connectTransports();
 
@@ -317,8 +308,6 @@ void DHubWorker::Private::shutdown()
     m_canfd = nullptr;
     delete m_ethernet;
     m_ethernet = nullptr;
-    delete m_modbusMaster;
-    m_modbusMaster = nullptr;
 }
 
 void DHubWorker::Private::connectTransports()
@@ -379,9 +368,7 @@ void DHubWorker::publishChannelBatch(int firstChannel,
         }
 
         const double now = steadyMs();
-        if (pimpl->m_externalBaseMs < 0.0)
-            pimpl->m_externalBaseMs = now;
-        const double time = (now - pimpl->m_externalBaseMs) / 1000.0;
+        const double time = (now - pimpl->m_timeBaseMs) / 1000.0;
 
         for (int i = 0; i < values.size(); ++i) {
             const int channel = firstChannel + i;
@@ -566,29 +553,20 @@ void DHubWorker::Private::handleLtmFrame(uint8_t type, const QByteArray &data, q
                 m_channelValues[i] = values[i];
 
             // 帧时间戳：
-            //   CAN-FD（canfdTsUs >= 0）：用设备 µs 高精度时间戳（相对基准 m_baseUs）
+            //   CAN-FD（canfdTsUs >= 0）：设备 µs 时间轴对齐到 DataHub 单调时钟
             //   串口/网口：设置最小推进量，避免同一时刻到达的帧时间轴重叠
             double frameTime;
             if (canfdTsUs >= 0) {
-                if (m_baseUs < 0 && canfdTsUs > 0)
-                    m_baseUs = canfdTsUs;                       // 首帧设备时间戳即零点
-                frameTime = (canfdTsUs > 0 && m_baseUs >= 0) ? double(canfdTsUs - m_baseUs) / 1e6 : -1.0;
-            } else if (ethernetSource) {
-                if (m_netFrameLastMs >= 0) {
-                    double dt = ts_now - m_netFrameLastMs;
-                    if (dt < NETWORK_MIN_DELTA_MS) dt = NETWORK_MIN_DELTA_MS;
-                    m_netMyTime += dt / 1000.0;
+                if (!m_canfdTimeInitialized) {
+                    m_canfdTimeOffsetSec =
+                        (ts_now - m_timeBaseMs) / 1000.0
+                        - double(canfdTsUs) / 1e6;
+                    m_canfdTimeInitialized = true;
                 }
-                frameTime = m_netMyTime;
-                m_netFrameLastMs = ts_now;
+                frameTime = double(canfdTsUs) / 1e6
+                            + m_canfdTimeOffsetSec;
             } else {
-                if (m_serialFrameLastMs >= 0) {
-                    double dt = ts_now - m_serialFrameLastMs;
-                    if (dt < SERIAL_MIN_DELTA_MS) dt = SERIAL_MIN_DELTA_MS;
-                    m_serialMyTime += dt / 1000.0;
-                }
-                frameTime = m_serialMyTime;
-                m_serialFrameLastMs = ts_now;
+                frameTime = nextHostFrameTime(ethernetSource, ts_now);
             }
 
             // 只投递帧内实际通道（默认 CH0-CH4）：未接收的通道不写入存储，
@@ -596,17 +574,7 @@ void DHubWorker::Private::handleLtmFrame(uint8_t type, const QByteArray &data, q
             for (int i = 0; i < cnt; ++i)
                 appendChannelSample(i, frameTime, values[i]);
             maybeFlushChannelBatch(ts_now);
-            // 节流：记录上次 emit 时刻，间隔 >= MIN_PERIOD 再发（壁钟基准）
-            if ((ts_now - m_serialTsLast) >= MIN_PERIOD) {
-                m_serialTsLast = ts_now;
-                QList<double> pidValues;
-                pidValues.reserve(PID_CHANNEL_SIZE);
-                for (int i = 0; i < PID_CHANNEL_SIZE; ++i)
-                    pidValues.append(i < cnt ? m_channelValues[i] : qQNaN());
-                emit hub->pidValuesChanged(pidValues);
-                emit hub->pidActualChanged();
-            }
-            notifyChannelActuals(ts_now);
+            notifyUiValues(ts_now);
             break;
         }
         case Data_CMD_Text:
@@ -623,6 +591,35 @@ void DHubWorker::Private::handleLtmFrame(uint8_t type, const QByteArray &data, q
             break;
         default: break;
     }
+}
+
+double DHubWorker::Private::nextHostFrameTime(
+    bool ethernetSource, double nowMs)
+{
+    const double elapsed = (nowMs - m_timeBaseMs) / 1000.0;
+    if (ethernetSource) {
+        if (m_netFrameLastMs < 0) {
+            m_netMyTime = elapsed;
+        } else {
+            double dt = nowMs - m_netFrameLastMs;
+            if (dt < NETWORK_MIN_DELTA_MS)
+                dt = NETWORK_MIN_DELTA_MS;
+            m_netMyTime = qMax(elapsed, m_netMyTime + dt / 1000.0);
+        }
+        m_netFrameLastMs = nowMs;
+        return m_netMyTime;
+    }
+
+    if (m_serialFrameLastMs < 0) {
+        m_serialMyTime = elapsed;
+    } else {
+        double dt = nowMs - m_serialFrameLastMs;
+        if (dt < SERIAL_MIN_DELTA_MS)
+            dt = SERIAL_MIN_DELTA_MS;
+        m_serialMyTime = qMax(elapsed, m_serialMyTime + dt / 1000.0);
+    }
+    m_serialFrameLastMs = nowMs;
+    return m_serialMyTime;
 }
 
 void DHubWorker::Private::appendChannelSample(
@@ -673,16 +670,33 @@ void DHubWorker::Private::flushChannelBatch()
     emit hub->channelDataReady(batch);
 }
 
+void DHubWorker::Private::notifyUiValues(double nowMs)
+{
+    if (nowMs - m_serialTsLast >= MIN_PERIOD) {
+        m_serialTsLast = nowMs;
+        QList<double> pidValues;
+        pidValues.reserve(PID_CHANNEL_SIZE);
+        for (int i = 0; i < PID_CHANNEL_SIZE; ++i)
+            pidValues.append(m_channelValues[i]);
+        emit hub->pidValuesChanged(pidValues);
+        emit hub->pidActualChanged();
+    }
+    notifyChannelActuals(nowMs);
+}
+
 void DHubWorker::Private::sendLtm(uint8_t type, const QByteArray &data)
 {
     /* 路由：串口在线优先，其次 CAN-FD 0x100，最后网口 */
-    QByteArray frame = data;                    // 非 LTM 协议，则发送原始数据
-    if (m_serialProtocol == Prot_LTM || m_ethernetOnline) {
-        frame = ltmSerial.package(type, data);  // LTM 帧组装统一在上层（DataHub）
+    if (m_serialOnline && m_serial) {
+        const QByteArray frame = m_serialProtocol == Prot_LTM
+                                     ? ltmSerial.package(type, data)
+                                     : data;
+        m_serial->send(frame);
+        return;
     }
-    if (m_serialOnline && m_serial)
-        m_serial->send(frame);                  // 串口：字节直发
-    else if (m_serialProtocol == Prot_LTM && m_canfd && m_canfd->isActive()) {
+
+    if (m_serialProtocol == Prot_LTM && m_canfd && m_canfd->isActive()) {
+        const QByteArray frame = ltmSerial.package(type, data);
         // CAN-FD：直接组装 0x100 帧（64B 分片，不经任何 canfd 协议接口）
         int off = 0;
         while (off < frame.size()) {
@@ -696,9 +710,11 @@ void DHubWorker::Private::sendLtm(uint8_t type, const QByteArray &data)
             m_canfd->send(f);
             off += chunk;
         }
+        return;
     }
-    else if (m_ethernetOnline && m_ethernet)
-        m_ethernet->send(frame);                // 网口：TCP 字节直发
+
+    if (m_ethernetOnline && m_ethernet)
+        m_ethernet->send(ltmSerial.package(type, data));
 }
 
 void DHubWorker::Private::startPeriodSendLtm(uint8_t type, const QByteArray &data, int intervalMs)
@@ -728,9 +744,24 @@ void DHubWorker::Private::do_serialDataUpdated(const QByteArray &bytes)
     case Prot_Common:
         handleLtmFrame(Data_CMD_Text, bytes);       // 普通串口：原始字节当文本
         break;
-    case Prot_Modbus:
-        if (m_modbusMaster)
-            m_modbusMaster->receive(bytes);         // Modbus 响应交给主站事务器
+    case Prot_VOFA:
+        justFloat.receive(bytes);
+        while (true) {
+            QList<double> values;
+            if (!justFloat.process(values))
+                break;
+            if (values.isEmpty())
+                continue;
+            if (values.size() > CURVES_SIZE)
+                values.resize(CURVES_SIZE);
+
+            const double now = steadyMs();
+            const double frameTime = nextHostFrameTime(false, now);
+            for (int channel = 0; channel < values.size(); ++channel)
+                appendChannelSample(channel, frameTime, values.at(channel));
+            maybeFlushChannelBatch(now);
+            notifyUiValues(now);
+        }
         break;
     default:                                        // LTM 协议
         ltmSerial.receive(bytes);
@@ -784,7 +815,8 @@ void DHubWorker::Private::clearCanfd()
     m_canDrainMaxTs = 0;
     m_canTxBuf.clear();
     m_canDrainTimer->stop();
-    m_baseUs = -1;                              // 设备 µs 计数器可能归零，重新建立相对基准
+    m_canfdTimeOffsetSec = 0.0;
+    m_canfdTimeInitialized = false;
 }
 
 void DHubWorker::Private::do_canfdDataUpdated(const QList<CanfdFrame> &frames)

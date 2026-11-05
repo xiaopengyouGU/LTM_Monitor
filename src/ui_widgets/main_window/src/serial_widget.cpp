@@ -61,10 +61,6 @@ void SerialWidget::Private::setInfo(const QString &msg)
 void SerialWidget::Private::sendText(const QByteArray &data)
 {
     if (!m_hub) return;
-    if (ui->comboProt->currentIndex() == Prot_Modbus) { // Modbus RTU 协议下不允许该接口
-        setInfo("Modbus 模式下不支持 ‘发送指令’ 接口！");
-        return;
-    } 
     m_hub->sendText(data);                              // 服务内部根据协议模式完成路由
     if (ui->chkSendPeriod->isChecked())
         m_hub->startPeriodSendText(data, ui->spinSendPeriod->value());
@@ -80,7 +76,7 @@ void SerialWidget::Private::onProtocolChanged(int index)
     if (m_hub) m_hub->setSerialProtocol(index);
     if (index == Prot_LTM)          str = "当前通讯协议 ==》LTM协议！";
     else if (index == Prot_Common)  str = "当前通讯协议 ==》普通串口！";
-    else if (index == Prot_Modbus)  str = "当前通讯协议 ==》Modbus RTU！";
+    else if (index == Prot_VOFA)    str = "当前通讯协议 ==》VOFA+ JustFloat！";
     setInfo(str);
 }
 

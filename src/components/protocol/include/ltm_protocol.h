@@ -30,7 +30,7 @@ typedef enum {
 typedef enum {
     Prot_LTM = 0,               // LTM 协议
     Prot_Common,                // 普通串口
-    Prot_Modbus,                // Modbus RTU 协议
+    Prot_VOFA,                  // VOFA+ JustFloat
 } ProtTypes;
 
 // LTM-over-CANFD 协议 ID（与下位机约定一致）：

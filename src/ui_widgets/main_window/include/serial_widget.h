@@ -22,7 +22,7 @@ public:
     void setConsole(ConsoleWidget *console);       // 直连控制台（hex/新行/暂停/清除）
     void setStatusBar(StatusBar *bar);             // 直连状态栏（免 MainWindow 中转）
     void setProtocol(int index);                   // 外部预选协议（IAP 入口：LTM）
-    void sendText(const QByteArray &data);         // 发送指令（含 Modbus 检查与周期发送）
+    void sendText(const QByteArray &data);         // 发送控制台原始数据（含周期发送）
 
 signals:
     void iapUpgradeRequested();                    // MainWindow 跳转 UDS 页面（LTM）
