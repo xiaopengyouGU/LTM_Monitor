@@ -8,7 +8,8 @@
 
 ## 安装包
 
-当前版本 **v0.5.1**（2026-11-10），安装包见 [**安装包下载**](https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.1)（Windows 64 位，MIT 开源）。
+当前版本 **v0.5.2**（2026-11-10），安装包见 [**安装包下载**](https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.2)（Windows 64 位，MIT 开源）。
+本版完善插件 SDK、CMake 包、最小模板与 Agent 构建流程，并修复切换可见通道后 Y 轴不及时缩放的问题。
 上位机配置、MCU 接入与二次开发可使用 [**Agent Skills**](documents/LTM-Agent.skills)。
 
 安装目录内自带维护工具 `maintenancetool.exe`：程序启动时会自动检查一次新版本，也可在
@@ -79,7 +80,7 @@ LTM 是面向上位机与嵌入式设备通信的轻量协议：9 种数据类�
 
 详细架构说明（分层 / 线程模型 / 数据流 / 代码约定）：[ARCHITECTURE.md](documents/ARCHITECTURE.md)
 
-V0.5.1 采用单向依赖的模块化单体：
+V0.5.2 采用单向依赖的模块化单体：
 
 ```
 application（AppRuntime 组合根）
@@ -99,6 +100,7 @@ Components 与 Modules 提供可复用底层能力。
 LTM_Monitor/
 ├── examples/                  # 协议、BootLoader 与 MCU 移植示例
 ├── plugins/                   # 图片显示、J-Link、测功机等独立插件
+├── sdk/                       # 插件 SDK、CMake 包、模板与构建脚本
 ├── src/
 │   ├── application/           # AppRuntime 与程序入口
 │   ├── services/              # DataHub、API、Record

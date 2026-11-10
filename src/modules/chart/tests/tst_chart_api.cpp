@@ -36,6 +36,8 @@ private slots:
     void modesAndChannels();
     void perViewModesAndMeasurement();
     void autoWindowIndependentFromManualView();
+    void channelSwitchRescalesAutoY();
+    void channelVisibilityRescalesAutoY();
     void dataStorageLatestTime();
     void fftOfSineWave();
     void exportImportRoundTrip();
@@ -206,6 +208,46 @@ void ChartApiTest::dataStorageLatestTime()
     const ChannelData tail = storage.getData(0, 1);
     QCOMPARE(storage.latestTime(0), 60000.0);
     QCOMPARE(storage.latestTime(0), tail.times.first());
+}
+
+void ChartApiTest::channelSwitchRescalesAutoY()
+{
+    ChartManager m(2);
+    const int view = m.createView(View_Waveform);
+    m.setWindowLen(30.0);
+    m.attachChannel(view, 0);
+    for (int i = 0; i <= 20; ++i) {
+        m.addData(0, i * 0.1, 0.1);
+        m.addData(1, i * 0.1, 1000.0);
+    }
+    m.start();
+    QTRY_VERIFY(m.getViewYRange(view).second < 10.0);
+
+    m.setViewChannels(view, {1});
+    QTRY_VERIFY(m.getViewYRange(view).first > 500.0);
+    m.stop();
+}
+
+void ChartApiTest::channelVisibilityRescalesAutoY()
+{
+    ChartManager m(2);
+    const int view = m.createView(View_Waveform);
+    m.setWindowLen(30.0);
+    m.attachChannel(view, 0);
+    m.attachChannel(view, 1);
+    for (int i = 0; i <= 20; ++i) {
+        m.addData(0, i * 0.1, 0.1);
+        m.addData(1, i * 0.1, 1000.0);
+    }
+    m.start();
+    QTRY_VERIFY(m.getViewYRange(view).second > 500.0);
+
+    m.setChannelVisible(1, false);
+    QVERIFY(m.getViewYRange(view).second < 10.0);
+    m.setChannelVisible(0, false);
+    m.setChannelVisible(1, true);
+    QVERIFY(m.getViewYRange(view).first > 500.0);
+    m.stop();
 }
 
 void ChartApiTest::fftOfSineWave()

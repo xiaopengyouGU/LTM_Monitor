@@ -333,6 +333,13 @@ QPair<double,double> ChartManager::Private::getViewRange(int viewIndex) const
     return controllers.at(viewIndex)->viewRange();
 }
 
+QPair<double,double> ChartManager::Private::getViewYRange(int viewIndex) const
+{
+    if (viewIndex < 0 || viewIndex >= controllers.size())
+        return {0.0, 0.0};
+    return controllers.at(viewIndex)->viewYRange();
+}
+
 void ChartManager::Private::setWindowLen(double seconds)
 {
     if (seconds <= 0.0) return;
@@ -820,6 +827,7 @@ void ChartManager::setChannelVisible(int channel, bool visible)          { pimpl
 
 void ChartManager::setViewRange(int viewIndex, double startTime, double endTime) { pimpl->setViewRange(viewIndex, startTime, endTime); }
 QPair<double,double> ChartManager::getViewRange(int viewIndex) const { return pimpl->getViewRange(viewIndex); }
+QPair<double,double> ChartManager::getViewYRange(int viewIndex) const { return pimpl->getViewYRange(viewIndex); }
 void ChartManager::setWindowLen(double seconds)          { pimpl->setWindowLen(seconds); }
 void ChartManager::setAbsTime(int viewIndex, bool enabled)               { pimpl->setAbsTime(viewIndex, enabled); }
 void ChartManager::setBackColor(int viewIndex, int color)                { pimpl->setBackColor(viewIndex, color); }

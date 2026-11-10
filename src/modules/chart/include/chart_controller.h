@@ -66,6 +66,7 @@ public:
     bool measurementEnabled() const;                        // true=测量游标已启用
     bool updatesPaused() const;                             // true=视图暂停刷新（数据采集不停）
     QPair<double,double> viewRange() const;                 // 视图显示范围（手动模式时有效）
+    QPair<double,double> viewYRange() const;                // 当前 Y 轴显示范围
     void setViewRange(double min, double max);              // 程序化设范围（内部切手动模式）
     void setAbsTime(bool enabled);                          // true=绝对时间，false=相对时间
     void setAutoFollow(bool enabled);                       // true=自动跟随，false=手动（记住当前范围）

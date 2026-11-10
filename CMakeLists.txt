@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.19)
-project(LTM_Project VERSION 0.5.1 LANGUAGES CXX)
+project(LTM_Project VERSION 0.5.2 LANGUAGES CXX)
 
 #使用Qt自带的gcc编译器，否则可能出现版本不一致导致的奇怪问题：
 #如：Debug模式下，程序不运行，但是Release模式下程序正常运行
@@ -156,6 +156,17 @@ install(DIRECTORY src/ui_widgets/chart_dialog/include/ DESTINATION include/chart
 install(DIRECTORY src/ui_widgets/canfd_widget/include/ DESTINATION include/canfd_widget)
 install(DIRECTORY src/ui_widgets/map_table/include/ DESTINATION include/map_table)
 # 如果有其他模块，继续添加
+
+# 插件 SDK：最小模板、CMake 包、构建脚本与 Agent 说明
+install(DIRECTORY sdk/plugin-template DESTINATION .)
+install(DIRECTORY sdk/cmake/ DESTINATION lib/cmake/LTMPluginSDK)
+install(DIRECTORY sdk/tools/ DESTINATION tools)
+install(FILES
+    sdk/sdk-info.json
+    sdk/README.md
+    documents/LTM-Agent.skills
+    DESTINATION .
+)
 
 # 4. 安装第三方库
 # 安装 SQLite 驱动插件文件夹到可执行文件所在目录

@@ -21,7 +21,8 @@ Agent 应自行检查仓库、完成配置、执行验证，并只询问无法�
 - 项目网址：https://www.ltm-monitor.com
 - Gitee 仓库：https://gitee.com/xiaopengyouGU/LTM_Monitor
 - 作者主页：https://gitee.com/xiaopengyouGU
-- 当前版本安装包：https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.1
+- 当前版本安装包：https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.2
+- 当前版本：`0.5.2`，包含插件 SDK、最小模板与 Agent 插件生成流程。
 
 **开始修改前必须阅读 [ARCHITECTURE.md](ARCHITECTURE.md)。**
 该文档定义分层、对象所有权、线程边界和主数据流；本文件给出可执行流程和接口细节。
@@ -676,11 +677,37 @@ set_target_properties(demo PROPERTIES
 `add_subdirectory(demo)`，并在根 `CMakeLists.txt` 增加安装规则。只由用户导入的
 外部插件不需要修改主工程，单独构建 DLL 后通过“插件 -> 导入”加入即可。
 
-独立 SDK 工程没有 `plugin_api` target，改为：
+安装 `LTM_SDK` 后，优先复制 `plugin-template/`，不要在空目录里手写整套工程。
+SDK 根目录包含：
+
+```text
+include/plugin/            插件接口
+lib/cmake/LTMPluginSDK/    LTM::PluginAPI CMake 包
+plugin-template/           可编译的最小插件
+tools/build_plugin.ps1     构建入口
+sdk-info.json              宿主 Qt/API 兼容信息
+LTM-Agent.skills           开发和联调说明
+```
+
+外部插件的 CMake 使用公共目标：
 
 ```cmake
-target_include_directories(demo PRIVATE "${LTM_SDK_ROOT}/include/plugin")
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets)
+list(PREPEND CMAKE_PREFIX_PATH "${LTM_SDK_ROOT}/lib/cmake")
+find_package(LTMPluginSDK 0.5 CONFIG REQUIRED)
+target_link_libraries(demo PRIVATE LTM::PluginAPI)
 ```
+
+优先使用 SDK 构建脚本，脚本会检查 Qt 版本、定位 MinGW，并输出 DLL 路径：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\build_plugin.ps1 `
+  -SourceDir plugin-template `
+  -QtDir D:\Qt\6.5.11\mingw_64
+```
+
+SDK 不携带完整 Qt 开发环境。Agent 必须找到与宿主一致的 Qt 和 MinGW；Qt 运行时 DLL
+由安装器、`windeployqt` 或插件目录处理，不能把不同版本 Qt DLL 混入 SDK。
 
 ### 9.2 生命周期与线程
 

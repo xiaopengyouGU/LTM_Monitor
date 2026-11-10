@@ -72,6 +72,7 @@ public:
     bool measurementEnabled() const;
     bool updatesPaused() const;
     QPair<double,double> viewRange() const;
+    QPair<double,double> viewYRange() const;
     void setInteraction(bool drag, bool zoom);
     void setRangeDragAxes(bool x, bool y);
     void setRangeZoomFactor(double xFactor, double yFactor);
@@ -583,6 +584,8 @@ void ChartController::Private::removeChannel(int channel)
     QCPGraph *graph = graphs.take(channel);
     if (graph) plot->removeGraph(graph);
     if (type == View_XY) setXYChannels(m_channels);
+    if (m_autoScaleY && !m_measurement.enabled)
+        rescaleAllY();
     m_fullReplotPending = true;            // 移除曲线：下一帧整图重绘
 }
 
@@ -608,6 +611,8 @@ void ChartController::Private::setChannelVisible(int channel, bool visible)
             allVisible = allVisible && m_visible.value(ch, true);
         applyVisible(xyCurve, allVisible);
     }
+    if (m_autoScaleY && !m_measurement.enabled)
+        rescaleAllY();
     m_fullReplotPending = true;            // 图例/可见性变化：下一帧整图重绘
 }
 
@@ -1146,6 +1151,14 @@ bool ChartController::Private::autoScaleY() const                  { return m_au
 bool ChartController::Private::measurementEnabled() const          { return m_measurement.enabled; }
 bool ChartController::Private::updatesPaused() const               { return m_measurement.enabled; }
 QPair<double,double> ChartController::Private::viewRange() const   { return m_viewRange; }
+QPair<double,double> ChartController::Private::viewYRange() const
+{
+    QCPAxis *axis = (type == View_QuadGrid && !quadRects.isEmpty())
+                        ? quadRects.first()->axis(QCPAxis::atLeft)
+                        : plot->yAxis;
+    return axis ? QPair<double,double>(axis->range().lower, axis->range().upper)
+                : QPair<double,double>(0.0, 0.0);
+}
 
 void ChartController::Private::setInteraction(bool drag, bool zoom)
 {
@@ -1233,6 +1246,7 @@ bool ChartController::autoScaleY() const                             { return pi
 bool ChartController::measurementEnabled() const                     { return pimpl->measurementEnabled(); }
 bool ChartController::updatesPaused() const                          { return pimpl->updatesPaused(); }
 QPair<double,double> ChartController::viewRange() const              { return pimpl->viewRange(); }
+QPair<double,double> ChartController::viewYRange() const             { return pimpl->viewYRange(); }
 void ChartController::setViewRange(double min, double max)           { pimpl->setViewRange(min, max); }
 void ChartController::setAbsTime(bool enabled)                       { pimpl->setAbsTime(enabled); }
 void ChartController::setAutoFollow(bool enabled)                    { pimpl->setAutoFollow(enabled); }

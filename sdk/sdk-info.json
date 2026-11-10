@@ -1,0 +1,9 @@
+{
+  "sdkVersion": "0.5.2",
+  "pluginApiVersion": 2,
+  "hostQtVersion": "6.5.11",
+  "hostQtAbi": "mingw_64",
+  "compilerFamily": "MinGW",
+  "hostCompilerKit": "mingw1120_64",
+  "hostCompilerVersion": "11.2.0"
+}
