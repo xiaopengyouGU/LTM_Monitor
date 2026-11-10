@@ -38,3 +38,10 @@ foreach(tgt IN ITEMS tst_chart_api tst_chart_stress)
         TIMEOUT 300
         ENVIRONMENT "${LTM_TEST_ENVIRONMENT}")
 endforeach()
+
+target_include_directories(tst_chart_api PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/QCustomPlot"
+)
+target_link_libraries(tst_chart_api PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/QCustomPlot/libqcustomplot.dll.a"
+)

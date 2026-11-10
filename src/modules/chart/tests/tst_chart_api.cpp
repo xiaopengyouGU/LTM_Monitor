@@ -1,6 +1,7 @@
 // 图表模块单元测试：覆盖 ChartManager 公共接口与存储层时间索引。
 #include "chart_manager.h"
 #include "data_storage.h"
+#include "qcustomplot.h"
 
 #include <QApplication>
 #include <QDir>
@@ -38,6 +39,7 @@ private slots:
     void autoWindowIndependentFromManualView();
     void channelSwitchRescalesAutoY();
     void channelVisibilityRescalesAutoY();
+    void highFrequencyVisibilityKeepsChannelData();
     void dataStorageLatestTime();
     void fftOfSineWave();
     void exportImportRoundTrip();
@@ -247,6 +249,58 @@ void ChartApiTest::channelVisibilityRescalesAutoY()
     m.setChannelVisible(0, false);
     m.setChannelVisible(1, true);
     QVERIFY(m.getViewYRange(view).first > 500.0);
+    m.stop();
+}
+
+void ChartApiTest::highFrequencyVisibilityKeepsChannelData()
+{
+    ChartManager m(2);
+    const int view = m.createView(View_Waveform);
+    m.setWindowLen(30.0);
+    m.attachChannel(view, 0);
+    m.attachChannel(view, 1);
+    for (int i = 0; i < 2000; ++i) {
+        const double t = i / 1000.0;
+        m.addData(0, t, double(i));
+        m.addData(1, t, 10000.0 + double(i));
+    }
+    m.start();
+    QTest::qWait(500);
+    const QPair<double, double> initialY = m.getViewYRange(view);
+    QVERIFY2(initialY.second > 12000.0,
+             qPrintable(QStringLiteral("initial Y range: %1..%2")
+                            .arg(initialY.first).arg(initialY.second)));
+
+    for (int i = 0; i < 40; ++i) {
+        m.setChannelVisible(0, (i % 2) != 0);
+        m.setChannelVisible(1, (i % 2) == 0);
+        QTest::qWait(2);
+    }
+    m.setChannelVisible(0, false);
+    m.setChannelVisible(1, true);
+    QTRY_VERIFY(m.getViewYRange(view).first > 9000.0);
+
+    auto *plot = qobject_cast<QCustomPlot *>(m.getViewWidget(view));
+    QVERIFY(plot);
+    QCPGraph *ch0 = nullptr;
+    QCPGraph *ch1 = nullptr;
+    for (int i = 0; i < plot->graphCount(); ++i) {
+        QCPGraph *graph = plot->graph(i);
+        if (graph->name() == QStringLiteral("CH0"))
+            ch0 = graph;
+        else if (graph->name() == QStringLiteral("CH1"))
+            ch1 = graph;
+    }
+    QVERIFY(ch0);
+    QVERIFY(ch1);
+    QVERIFY(!ch0->visible());
+    QVERIFY(ch1->visible());
+    QCOMPARE(ch1->data()->size(), 2000);
+    QVERIFY(qAbs(ch1->data()->constBegin()->key + 1.999) < 1e-6);
+    QCOMPARE(ch1->data()->constBegin()->value, 10000.0);
+    auto last = ch1->data()->constEnd();
+    --last;
+    QCOMPARE(last->value, 11999.0);
     m.stop();
 }
 
