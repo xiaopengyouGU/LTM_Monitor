@@ -1,6 +1,7 @@
 #ifndef JLINK_API_H
 #define JLINK_API_H
 
+#include <QByteArray>
 #include <QString>
 
 #include "jlink_types.h"
@@ -26,6 +27,13 @@ public:
                QString *error = nullptr);
     bool flash(const JLinkConfig &config, const QString &hexPath,
                QString *error = nullptr);
+    bool startRtt(const JLinkConfig &config, QString *error = nullptr);
+    void stopRtt();
+    int readRtt(int bufferIndex, char *buffer, int maxBytes,
+                QString *error = nullptr);
+    bool writeRtt(int bufferIndex, const QByteArray &data,
+                  QString *error = nullptr);
+    bool supportsRtt() const;
 
 private:
     Q_DISABLE_COPY(JLinkApi)

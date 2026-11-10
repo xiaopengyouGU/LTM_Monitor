@@ -18,6 +18,12 @@ public:
     void clearCanfd();
     void setUpgradeMode(bool active);
     void publishChannelBatch(int firstChannel, const QList<double> &values);
+    void publishChannelSamples(const QString &sourceId,
+                               int firstChannel,
+                               int channelCount,
+                               const QList<double> &times,
+                               const QList<double> &values);
+    void publishConsoleText(const QString &text);
     void sendLtm(uint8_t type, const QByteArray &data);
     void initialize();
     void shutdown();
@@ -71,6 +77,7 @@ signals:
     void canfdRowsReceived(const QList<DHubCanfdFrameRow> &rows);
     void canfdRowsSent(const QList<DHubCanfdFrameRow> &rows);
     void channelDataReady(const QList<ChannelData> &data);
+    void consoleTextReady(const QString &text);
     void channelActualChanged(const QList<double> &values);
     void pidActualChanged();
     void pidValuesChanged(const QList<double> &values);

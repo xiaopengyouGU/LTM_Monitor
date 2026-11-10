@@ -25,6 +25,14 @@ using GetHardwareVersionFn = int (*)();
 using DownloadFileFn = int (*)(const char *, quint32);
 using ResetFn = void (*)();
 using GoFn = void (*)();
+using RttControlFn = int (*)(int, void *);
+using RttReadFn = int (*)(int, char *, int);
+using RttWriteFn = int (*)(int, const char *, int);
+
+enum {
+    RttCmdStart = 0,
+    RttCmdStop = 1
+};
 
 QString jlinkError(qlonglong code)
 {
@@ -81,7 +89,11 @@ public:
     DownloadFileFn downloadFile = nullptr;
     ResetFn reset = nullptr;
     GoFn go = nullptr;
+    RttControlFn rttControl = nullptr;
+    RttReadFn rttRead = nullptr;
+    RttWriteFn rttWrite = nullptr;
     bool opened = false;
+    bool rttRunning = false;
 };
 
 bool JLinkApi::Private::resolve(QLibrary *loaded, QString *error)
@@ -109,6 +121,13 @@ bool JLinkApi::Private::resolve(QLibrary *loaded, QString *error)
     RESOLVE_FN(reset, "JLINKARM_Reset")
     RESOLVE_FN(go, "JLINKARM_Go")
 #undef RESOLVE_FN
+
+    rttControl = reinterpret_cast<RttControlFn>(
+        loaded->resolve("JLINK_RTTERMINAL_Control"));
+    rttRead = reinterpret_cast<RttReadFn>(
+        loaded->resolve("JLINK_RTTERMINAL_Read"));
+    rttWrite = reinterpret_cast<RttWriteFn>(
+        loaded->resolve("JLINK_RTTERMINAL_Write"));
     return true;
 }
 
@@ -207,6 +226,7 @@ bool JLinkApi::open(QString *error)
 
 void JLinkApi::close()
 {
+    pimpl->rttRunning = false;
     if (pimpl->opened && pimpl->close)
         pimpl->close();
     pimpl->opened = false;
@@ -288,4 +308,99 @@ bool JLinkApi::flash(const JLinkConfig &config, const QString &hexPath,
     pimpl->go();
     close();
     return true;
+}
+
+bool JLinkApi::startRtt(const JLinkConfig &config, QString *error)
+{
+    if (config.device.trimmed().isEmpty()) {
+        if (error)
+            *error = QStringLiteral("RTT 需要目标芯片型号");
+        return false;
+    }
+
+    QString localError;
+    if (!load(config.dllPath, &localError) || !open(&localError)
+        || !pimpl->configure(config, &localError)) {
+        if (error)
+            *error = localError;
+        close();
+        return false;
+    }
+    if (!pimpl->run(QStringLiteral("连接目标芯片"), pimpl->connect(),
+                    &localError)) {
+        if (error)
+            *error = localError;
+        close();
+        return false;
+    }
+    if (!supportsRtt()) {
+        if (error)
+            *error = QStringLiteral("当前 J-Link DLL 不支持 RTT");
+        close();
+        return false;
+    }
+
+    const int result = pimpl->rttControl(RttCmdStart, nullptr);
+    if (!pimpl->run(QStringLiteral("启动 RTT"), result, &localError)) {
+        if (error)
+            *error = localError;
+        close();
+        return false;
+    }
+    pimpl->rttRunning = true;
+    return true;
+}
+
+void JLinkApi::stopRtt()
+{
+    if (pimpl->rttRunning && pimpl->rttControl)
+        pimpl->rttControl(RttCmdStop, nullptr);
+    pimpl->rttRunning = false;
+    close();
+}
+
+int JLinkApi::readRtt(int bufferIndex, char *buffer, int maxBytes,
+                      QString *error)
+{
+    if (!pimpl->rttRunning || !pimpl->rttRead || !buffer || maxBytes <= 0)
+        return -1;
+
+    const int count =
+        pimpl->rttRead(bufferIndex, buffer, maxBytes);
+    if (count < 0) {
+        if (error)
+            *error = jlinkError(count);
+        return -1;
+    }
+    return qMin(count, maxBytes);
+}
+
+bool JLinkApi::writeRtt(int bufferIndex, const QByteArray &data,
+                        QString *error)
+{
+    if (!pimpl->rttRunning || !pimpl->rttWrite || data.isEmpty()) {
+        if (error)
+            *error = QStringLiteral("RTT 尚未启动");
+        return false;
+    }
+
+    const int count = pimpl->rttWrite(
+        bufferIndex, data.constData(), data.size());
+    if (count < 0) {
+        if (error)
+            *error = jlinkError(count);
+        return false;
+    }
+    if (count != data.size()) {
+        if (error)
+            *error = QStringLiteral("RTT 写入不完整（%1/%2 字节）")
+                         .arg(count).arg(data.size());
+        return false;
+    }
+    return count == data.size();
+}
+
+bool JLinkApi::supportsRtt() const
+{
+    return pimpl->rttControl && pimpl->rttRead && pimpl->rttWrite;
 }

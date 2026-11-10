@@ -50,6 +50,11 @@ void ChartWorkspace::Private::build()
                          currentView = index;
                          emit owner->viewChanged(index);
                      });
+    QObject::connect(manager, &ChartManager::viewModeChanged, owner,
+                     [this](int index, bool autoFollow) {
+                         if (index == currentView)
+                             emit owner->viewModeChanged(index, autoFollow);
+                     });
     QObject::connect(manager, &ChartManager::exportFinished, owner,
                      &IChartWorkspace::exportFinished);
 
@@ -98,6 +103,21 @@ void ChartWorkspace::setCurrentView(int viewIndex)
     if (viewIndex < 0 || viewIndex >= pimpl->pages->count())
         return;
     pimpl->pages->setCurrentIndex(viewIndex);
+    if (pimpl->currentView != viewIndex) {
+        pimpl->currentView = viewIndex;
+        emit viewChanged(viewIndex);
+        emit viewModeChanged(
+            viewIndex, pimpl->manager->autoFollow(viewIndex));
+    }
+}
+bool ChartWorkspace::currentViewAutoFollow() const
+{
+    return pimpl->manager->autoFollow(pimpl->currentView);
+}
+void ChartWorkspace::setCurrentViewAutoFollow(bool enabled)
+{
+    pimpl->manager->setAutoFollow(pimpl->currentView, enabled);
+    pimpl->manager->setAutoScaleY(pimpl->currentView, enabled);
 }
 void ChartWorkspace::showController()                { pimpl->dialog->show(); }
 void ChartWorkspace::exportData(const QString &fileName, double durationSeconds)

@@ -3,7 +3,9 @@
 
 #include <QCoreApplication>
 #include <QMetaObject>
+#include <QMutex>
 #include <QThread>
+#include <utility>
 
 class DataHub::Private
 {
@@ -11,6 +13,9 @@ public:
     DataHub *owner = nullptr;
     QThread *thread = nullptr;
     DHubWorker *hub = nullptr;
+    QMutex consoleInputMutex;
+    QString consoleInputSource;
+    DHubConsoleInputHandler consoleInputHandler;
 };
 
 DataHub::DataHub(QObject *parent) : QObject(parent), pimpl(new Private)
@@ -38,6 +43,8 @@ DataHub::DataHub(QObject *parent) : QObject(parent), pimpl(new Private)
     connect(pimpl->hub, &DHubWorker::canfdRowsReceived, this, &DataHub::canfdRowsReceived, Qt::DirectConnection);
     connect(pimpl->hub, &DHubWorker::canfdRowsSent,     this, &DataHub::canfdRowsSent,     Qt::DirectConnection);
     connect(pimpl->hub, &DHubWorker::channelDataReady,  this, &DataHub::channelDataReady,  Qt::DirectConnection);
+    connect(pimpl->hub, &DHubWorker::consoleTextReady,
+            this, &DataHub::consoleTextReady, Qt::QueuedConnection);
     connect(pimpl->hub, &DHubWorker::channelActualChanged,   this, &DataHub::channelActualChanged, Qt::DirectConnection);
     connect(pimpl->hub, &DHubWorker::pidActualChanged,  this, &DataHub::pidActualChanged,  Qt::DirectConnection);
     connect(pimpl->hub, &DHubWorker::pidValuesChanged,  this, &DataHub::pidValuesChanged,  Qt::DirectConnection);
@@ -159,46 +166,40 @@ void DataHub::sendStop()
 void DataHub::sendReset()
 {
     DHubWorker *hub = pimpl->hub;
-    QMetaObject::invokeMethod(hub, [hub]() { hub->sendReset(); },
-                              Qt::QueuedConnection);
+    QMetaObject::invokeMethod(hub, [hub]() { hub->sendReset(); }, Qt::QueuedConnection);
 }
 
 void DataHub::sendText(const QByteArray &data)
 {
     DHubWorker *hub = pimpl->hub;
-    QMetaObject::invokeMethod(hub, [hub, data]() { hub->sendText(data); },
-                              Qt::QueuedConnection);
+    QMetaObject::invokeMethod(hub, [hub, data]() { hub->sendText(data); }, Qt::QueuedConnection);
 }
 
 void DataHub::sendTarget(const QByteArray &data)
 {
     DHubWorker *hub = pimpl->hub;
-    QMetaObject::invokeMethod(hub, [hub, data]() { hub->sendTarget(data); },
-                              Qt::QueuedConnection);
+    QMetaObject::invokeMethod(hub, [hub, data]() { hub->sendTarget(data); }, Qt::QueuedConnection);
 }
 
 void DataHub::sendRawSerial(const QByteArray &data)
 {
     DHubWorker *hub = pimpl->hub;
     QMetaObject::invokeMethod(
-        hub, [hub, data]() { hub->sendRawSerial(data); },
-        Qt::QueuedConnection);
+        hub, [hub, data]() { hub->sendRawSerial(data); }, Qt::QueuedConnection);
 }
 
 void DataHub::sendPidParameters(const QByteArray &data)
 {
     DHubWorker *hub = pimpl->hub;
     QMetaObject::invokeMethod(
-        hub, [hub, data]() { hub->sendPidParameters(data); },
-        Qt::QueuedConnection);
+        hub, [hub, data]() { hub->sendPidParameters(data); }, Qt::QueuedConnection);
 }
 
 void DataHub::sendPidPeriod(const QByteArray &data)
 {
     DHubWorker *hub = pimpl->hub;
     QMetaObject::invokeMethod(
-        hub, [hub, data]() { hub->sendPidPeriod(data); },
-        Qt::QueuedConnection);
+        hub, [hub, data]() { hub->sendPidPeriod(data); }, Qt::QueuedConnection);
 }
 
 void DataHub::sendCanfdBatch(const DHubCanfdFrame &frame, int count,
@@ -216,8 +217,7 @@ void DataHub::sendCanfdBatch(const DHubCanfdFrame &frame, int count,
 void DataHub::stopCanfdSend()
 {
     DHubWorker *hub = pimpl->hub;
-    QMetaObject::invokeMethod(hub, [hub]() { hub->stopCanfdSend(); },
-                              Qt::QueuedConnection);
+    QMetaObject::invokeMethod(hub, [hub]() { hub->stopCanfdSend(); }, Qt::QueuedConnection);
 }
 
 void DataHub::startPeriodSendText(const QByteArray &data, int intervalMs)
@@ -234,28 +234,24 @@ void DataHub::startPeriodSendText(const QByteArray &data, int intervalMs)
 void DataHub::stopPeriodSend()
 {
     DHubWorker *hub = pimpl->hub;
-    QMetaObject::invokeMethod(hub, [hub]() { hub->stopPeriodSend(); },
-                              Qt::QueuedConnection);
+    QMetaObject::invokeMethod(hub, [hub]() { hub->stopPeriodSend(); }, Qt::QueuedConnection);
 }
 
 void DataHub::setSerialProtocol(int protocol)
 {
     DHubWorker *hub = pimpl->hub;
     QMetaObject::invokeMethod(
-        hub, [hub, protocol]() { hub->setSerialProtocol(protocol); },
-        Qt::QueuedConnection);
+        hub, [hub, protocol]() { hub->setSerialProtocol(protocol); }, Qt::QueuedConnection);
 }
 
 void DataHub::setUpgradeMode(bool active)
 {
     DHubWorker *hub = pimpl->hub;
     QMetaObject::invokeMethod(
-        hub, [hub, active]() { hub->setUpgradeMode(active); },
-        Qt::QueuedConnection);
+        hub, [hub, active]() { hub->setUpgradeMode(active); }, Qt::QueuedConnection);
 }
 
-void DataHub::publishChannelBatch(int firstChannel,
-                                  const QList<double> &values)
+void DataHub::publishChannelBatch(int firstChannel, const QList<double> &values)
 {
     DHubWorker *hub = pimpl->hub;
     QMetaObject::invokeMethod(
@@ -263,4 +259,63 @@ void DataHub::publishChannelBatch(int firstChannel,
             hub->publishChannelBatch(firstChannel, values);
         },
         Qt::QueuedConnection);
+}
+
+void DataHub::publishChannelSamples(
+    const QString &sourceId, int firstChannel, int channelCount,
+    const QList<double> &times, const QList<double> &values)
+{
+    DHubWorker *hub = pimpl->hub;
+    QMetaObject::invokeMethod(
+        hub, [hub, sourceId, firstChannel, channelCount, times, values]() {
+            hub->publishChannelSamples(
+                sourceId, firstChannel, channelCount, times, values);
+        },
+        Qt::QueuedConnection);
+}
+
+void DataHub::publishConsoleText(const QString &text)
+{
+    DHubWorker *hub = pimpl->hub;
+    QMetaObject::invokeMethod(
+        hub, [hub, text]() { hub->publishConsoleText(text); }, Qt::QueuedConnection);
+}
+
+void DataHub::setConsoleInputHandler(const QString &sourceId, DHubConsoleInputHandler handler)
+{
+    if (sourceId.isEmpty()) return;
+
+    QMutexLocker locker(&pimpl->consoleInputMutex);
+    if (!handler) {
+        if (pimpl->consoleInputSource == sourceId) {
+            pimpl->consoleInputSource.clear();
+            pimpl->consoleInputHandler = {};
+        }
+        return;
+    }
+    pimpl->consoleInputSource = sourceId;
+    pimpl->consoleInputHandler = std::move(handler);
+}
+
+void DataHub::clearConsoleInputHandler(const QString &sourceId)
+{
+    QMutexLocker locker(&pimpl->consoleInputMutex);
+    if (pimpl->consoleInputSource == sourceId) {
+        pimpl->consoleInputSource.clear();
+        pimpl->consoleInputHandler = {};
+    }
+}
+
+bool DataHub::sendConsoleInput(const QByteArray &data)
+{
+    DHubConsoleInputHandler handler;
+    {
+        QMutexLocker locker(&pimpl->consoleInputMutex);
+        handler = pimpl->consoleInputHandler;
+    }
+
+    if (handler && handler(data))   return true;
+
+    sendText(data);
+    return false;
 }

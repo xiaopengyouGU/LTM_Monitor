@@ -32,12 +32,14 @@ public slots:
 
 signals:
     void sendRequested(const QByteArray &data);         // 面板直发（MainWindow 接线：sendText）
+    void agentSkillsRequested();                        // 打开 LTM Agent Skills
 
 private slots:
     void on_btnSend_clicked();
     void on_btnClearRev_clicked();
     void on_btnSaveCmd_clicked();
     void on_btnHelp_clicked();
+    void on_btnAgentSkills_clicked();
 
 private:
     Q_DISABLE_COPY(ConsoleWidget)

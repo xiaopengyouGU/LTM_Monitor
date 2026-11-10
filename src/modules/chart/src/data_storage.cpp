@@ -31,6 +31,7 @@ public:
     qint64 dataVersion() const;                                        // 数据版本号
     ChannelData getData(int channel, int lastN);                       // 获取最近的 N 个 数据
     // 获取降采样后数据，支持 M4 和 LTTB降采样。threshold <= 0 : 不降采样
+    double latestTime(int channel) const;
     ChannelData getData(int ch, double startTime, double endTime, int threshold, bool isLTTB);
     // 降采样公共上下文：逻辑索引 -> 物理索引 取点/追加（LTTB 与 M4 共用）
     struct DownsampleCtx
@@ -201,7 +202,24 @@ ChannelData  DataStorage::Private::getData(int channel, int lastN) // 获取最�
     return rawData;
 }
 
-// 若输入 startTime < 0，endTime < 0 ==> 取所有数据。threshold <= 0, 不进行降采样。 
+double DataStorage::Private::latestTime(int channel) const
+{
+    if (channel < 0 || channel >= m_channelCount)
+        return -1.0;
+
+    const InternalChannel &cd = m_channels[channel];
+    const int count = cd.count;
+    if (count <= 0)
+        return -1.0;
+
+    const int head = cd.head;
+    const int startIndex = (count < m_maxPoints) ? 0 : head;
+    const int pos = startIndex + count - 1;
+    const int realIndex = (pos >= m_maxPoints) ? (pos - m_maxPoints) : pos;
+    return cd.data.times[realIndex];
+}
+
+// 若输入 startTime < 0，endTime < 0 ==> 取所有数据。threshold <= 0, 不进行降采样。
 ChannelData DataStorage::Private::getData(int channel, double startTime, double endTime, int threshold, bool isLTTB)
 {
     ChannelData sample;
@@ -423,6 +441,7 @@ void DataStorage::resetData(int ch)                            { pimpl->resetDat
 qint64 DataStorage::dataVersion() const                        { return pimpl->dataVersion(); }
 // Qt6 QList的隐式共享机制保证了返回值开销足够低
 ChannelData DataStorage::getData(int ch, int lastN)            { return pimpl->getData(ch, lastN); }
+double DataStorage::latestTime(int ch) const                   { return pimpl->latestTime(ch); }
 
 ChannelData DataStorage::getData(int ch, double startTime, double endTime)
 {

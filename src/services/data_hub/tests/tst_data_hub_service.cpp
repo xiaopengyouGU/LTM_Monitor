@@ -5,6 +5,7 @@
 #include "ltm_protocol.h"
 
 #include <QSignalSpy>
+#include <QElapsedTimer>
 #include <QtTest>
 
 #include <cstring>
@@ -25,6 +26,11 @@ private slots:
     void dropsOldestCanfdFramesWhenBufferIsFull();
     void leavesOrdinaryCanfdFramesOutOfChannelData();
     void throttlesChannelActualUpdates();
+    void alignsExternalSampleTimeline();
+    void handlesLargeExternalSampleBatch();
+    void forwardsPluginConsoleText();
+    void forwardsPluginConsoleTextThroughDataHub();
+    void routesConsoleInputToRegisteredPlugin();
     void forwardsCommandMessages();
     void forwardsIapResponsePayload();
 };
@@ -277,6 +283,125 @@ void DHubServiceTest::throttlesChannelActualUpdates()
     QTest::qWait(55);
     hub.publishChannelBatch(0, {3.0});
     QCOMPARE(spy.count(), 2);
+}
+
+void DHubServiceTest::alignsExternalSampleTimeline()
+{
+    DHubWorker hub;
+    QSignalSpy spy(&hub, &DHubWorker::channelDataReady);
+    QVERIFY(spy.isValid());
+
+    hub.publishChannelSamples(
+        QStringLiteral("test.rtt"), 16, 2,
+        {0.0, 0.001, 0.002},
+        {1.0, 10.0, 2.0, 20.0, 3.0, 30.0});
+    QCOMPARE(spy.count(), 1);
+
+    const QList<ChannelData> first =
+        qvariant_cast<QList<ChannelData>>(spy.takeFirst().at(0));
+    QCOMPARE(first.size(), 2);
+    QCOMPARE(first.at(0).channel, 16);
+    QCOMPARE(first.at(1).channel, 17);
+    QCOMPARE(first.at(0).times.size(), 3);
+    QVERIFY(qAbs(first.at(0).times.at(1) - first.at(0).times.at(0)
+                 - 0.001) < 1e-9);
+    QCOMPARE(first.at(0).times, first.at(1).times);
+
+    const double firstEnd = first.at(0).times.last();
+    QTest::qWait(20);
+    hub.publishChannelSamples(
+        QStringLiteral("test.rtt"), 16, 2,
+        {0.0, 0.001},
+        {4.0, 40.0, 5.0, 50.0});
+    QCOMPARE(spy.count(), 1);
+
+    const QList<ChannelData> restarted =
+        qvariant_cast<QList<ChannelData>>(spy.takeFirst().at(0));
+    QCOMPARE(restarted.size(), 2);
+    QVERIFY(restarted.at(0).times.first() > firstEnd);
+    QCOMPARE(restarted.at(0).times, restarted.at(1).times);
+}
+
+void DHubServiceTest::handlesLargeExternalSampleBatch()
+{
+    constexpr int kSamples = 100000;
+    constexpr int kChannels = 4;
+
+    QList<double> times;
+    QList<double> values;
+    times.reserve(kSamples);
+    values.reserve(kSamples * kChannels);
+    for (int sample = 0; sample < kSamples; ++sample) {
+        times.append(double(sample) * 0.0001);
+        for (int channel = 0; channel < kChannels; ++channel)
+            values.append(double(sample) + double(channel) / 4.0);
+    }
+
+    DHubWorker hub;
+    QSignalSpy spy(&hub, &DHubWorker::channelDataReady);
+    QElapsedTimer timer;
+    timer.start();
+    hub.publishChannelSamples(
+        QStringLiteral("stress.rtt"), 20, kChannels, times, values);
+    const qint64 elapsedMs = timer.elapsed();
+
+    QCOMPARE(spy.count(), 1);
+    const QList<ChannelData> batch =
+        qvariant_cast<QList<ChannelData>>(spy.takeFirst().at(0));
+    QCOMPARE(batch.size(), kChannels);
+    for (const ChannelData &channel : batch)
+        QCOMPARE(channel.times.size(), kSamples);
+    QVERIFY2(elapsedMs < 5000,
+             qPrintable(QStringLiteral("large batch took %1 ms")
+                            .arg(elapsedMs)));
+}
+
+void DHubServiceTest::forwardsPluginConsoleText()
+{
+    DHubWorker hub;
+    QSignalSpy spy(&hub, &DHubWorker::consoleTextReady);
+    QVERIFY(spy.isValid());
+
+    hub.publishConsoleText(QStringLiteral("RTT: boot complete\n"));
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.takeFirst().at(0).toString(),
+             QStringLiteral("RTT: boot complete\n"));
+}
+
+void DHubServiceTest::forwardsPluginConsoleTextThroughDataHub()
+{
+    DataHub runtime;
+    QSignalSpy spy(&runtime, &DataHub::consoleTextReady);
+    QString error;
+    QVERIFY2(runtime.start(&error), qPrintable(error));
+
+    runtime.publishConsoleText(QStringLiteral("RTT: ready\n"));
+    QTRY_COMPARE_WITH_TIMEOUT(spy.count(), 1, 1000);
+    QCOMPARE(spy.first().at(0).toString(), QStringLiteral("RTT: ready\n"));
+    runtime.stop();
+}
+
+void DHubServiceTest::routesConsoleInputToRegisteredPlugin()
+{
+    DataHub runtime;
+    QByteArray received;
+    runtime.setConsoleInputHandler(
+        QStringLiteral("test.rtt"),
+        [&received](const QByteArray &data) {
+            received = data;
+            return true;
+        });
+
+    QVERIFY(runtime.sendConsoleInput(QByteArray("help\n")));
+    QCOMPARE(received, QByteArray("help\n"));
+
+    runtime.clearConsoleInputHandler(QStringLiteral("other"));
+    received.clear();
+    QVERIFY(runtime.sendConsoleInput(QByteArray("status\n")));
+    QCOMPARE(received, QByteArray("status\n"));
+
+    runtime.clearConsoleInputHandler(QStringLiteral("test.rtt"));
+    QVERIFY(!runtime.sendConsoleInput(QByteArray("fallback")));
 }
 
 void DHubServiceTest::forwardsCommandMessages()

@@ -15,15 +15,26 @@ public:
     ~JLinkWidget() override;
 
     void connectManager(JLinkManager *manager);
+    bool consoleIoEnabled() const;
+
+signals:
+    void consoleIoChanged(bool enabled);
+    void logMessage(const QString &text, bool always);
 
 private slots:
     void browseHex();
     void connectTarget();
     void flashHex();
+    void toggleRtt();
     void onProbeFinished(bool success, const JLinkProbeInfo &info,
                          const QString &message, const QString &log);
     void onFlashFinished(bool success, const QString &message,
                          const QString &log);
+    void onRttStarted(bool success, const QString &message);
+    void onRttStopped();
+    void onRttStatsChanged(const JLinkRttStats &stats);
+    void onRttError(const QString &message);
+    void onConsoleIoChanged(bool enabled);
 
 private:
     Q_DISABLE_COPY(JLinkWidget)

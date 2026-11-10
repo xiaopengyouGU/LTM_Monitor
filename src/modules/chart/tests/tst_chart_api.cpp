@@ -1,6 +1,6 @@
-// 公共接口单元测试：只依赖 chart_manager.h（外部用户能看到的唯一入口）
-// 覆盖：默认配色、视图生命周期、模式/通道控制、FFT 正确性、导出导入往返。
+// 图表模块单元测试：覆盖 ChartManager 公共接口与存储层时间索引。
 #include "chart_manager.h"
+#include "data_storage.h"
 
 #include <QApplication>
 #include <QDir>
@@ -34,6 +34,9 @@ private slots:
     void defaultColorCycles();
     void viewLifecycle();
     void modesAndChannels();
+    void perViewModesAndMeasurement();
+    void autoWindowIndependentFromManualView();
+    void dataStorageLatestTime();
     void fftOfSineWave();
     void exportImportRoundTrip();
     void exportFailurePath();
@@ -119,6 +122,90 @@ void ChartApiTest::modesAndChannels()
 
     m.stopShow();                                        // 隐藏所有曲线，数据保留
     m.clearShow();                                       // 清空显示数据
+}
+
+void ChartApiTest::perViewModesAndMeasurement()
+{
+    ChartManager m(4);
+    const int waveform = m.createView(View_Waveform);
+    const int spectrum = m.createView(View_Spectrum);
+    QSignalSpy modeSpy(&m, &ChartManager::viewModeChanged);
+    QSignalSpy scaleSpy(&m, &ChartManager::viewAutoScaleYChanged);
+    QSignalSpy measurementSpy(&m, &ChartManager::viewMeasurementChanged);
+
+    QVERIFY(m.autoFollow(waveform));
+    QVERIFY(m.autoScaleY(waveform));
+    m.setAutoFollow(waveform, false);
+    m.setAutoScaleY(waveform, false);
+    QVERIFY(!m.autoFollow(waveform));
+    QVERIFY(!m.autoScaleY(waveform));
+    QVERIFY(m.autoFollow(spectrum));
+    QVERIFY(m.autoScaleY(spectrum));
+    QCOMPARE(modeSpy.count(), 1);
+    QCOMPARE(scaleSpy.count(), 1);
+
+    m.setMeasurementEnabled(waveform, true);
+    QVERIFY(m.measurementEnabled(waveform));
+    QVERIFY(!m.measurementEnabled(spectrum));
+    QCOMPARE(measurementSpy.count(), 1);
+    m.setMeasurementEnabled(waveform, true);
+    QCOMPARE(measurementSpy.count(), 1);
+    m.setMeasurementEnabled(waveform, false);
+    QVERIFY(!m.measurementEnabled(waveform));
+    QCOMPARE(measurementSpy.count(), 2);
+    m.setMeasurementEnabled(waveform, false);
+    QCOMPARE(measurementSpy.count(), 2);
+    m.setMeasurementEnabled(waveform, true);
+    m.resetViewAutoMode(waveform);
+    QVERIFY(m.autoFollow(waveform));
+    QVERIFY(m.autoScaleY(waveform));
+    QVERIFY(!m.measurementEnabled(waveform));
+}
+
+void ChartApiTest::autoWindowIndependentFromManualView()
+{
+    ChartManager m(1);
+    const int automatic = m.createView(View_Waveform);
+    const int manual = m.createView(View_Waveform);
+    m.setWindowLen(30.0);
+    m.attachChannel(automatic, 0);
+    m.attachChannel(manual, 0);
+    for (int i = 0; i <= 100; ++i)
+        m.addData(0, double(i), std::sin(double(i)));
+
+    m.setAutoFollow(manual, false);
+    m.setViewRange(manual, 0.0, 100.0);
+    m.start();
+
+    QTRY_VERIFY_WITH_TIMEOUT(
+        qAbs(m.getViewRange(automatic).first + 30.0) < 0.01
+            && qAbs(m.getViewRange(automatic).second) < 0.01,
+        2000);
+    QVERIFY(m.autoFollow(automatic));
+    QVERIFY(m.autoScaleY(automatic));
+    const QPair<double, double> expectedRange(0.0, 100.0);
+    QCOMPARE(m.getViewRange(manual), expectedRange);
+    m.stop();
+}
+
+void ChartApiTest::dataStorageLatestTime()
+{
+    DataStorage storage(60000, 1);
+    QCOMPARE(storage.latestTime(0), -1.0);
+    QCOMPARE(storage.latestTime(1), -1.0);
+
+    storage.addData(0, 12.5, 1.0);
+    storage.addData(0, 13.5, 2.0);
+    QCOMPARE(storage.latestTime(0), 13.5);
+
+    storage.resetData(0);
+    QCOMPARE(storage.latestTime(0), -1.0);
+
+    for (int i = 0; i <= 60000; ++i)
+        storage.addData(0, double(i), double(i));
+    const ChannelData tail = storage.getData(0, 1);
+    QCOMPARE(storage.latestTime(0), 60000.0);
+    QCOMPARE(storage.latestTime(0), tail.times.first());
 }
 
 void ChartApiTest::fftOfSineWave()

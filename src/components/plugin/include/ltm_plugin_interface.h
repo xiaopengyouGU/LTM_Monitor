@@ -2,6 +2,7 @@
 #define LTM_PLUGIN_INTERFACE_H
 
 #include <QIcon>
+#include <QByteArray>
 #include <QList>
 #include <QString>
 #include <QtPlugin>
@@ -12,6 +13,7 @@ class QWidget;
 
 #define LTM_PLUGIN_API_VERSION 2
 #define LtmPluginInterface_iid "com.ltm.monitor.plugin.Interface/2.0"
+#define LTM_PLUGIN_MINIMIZABLE_PROPERTY "ltmPluginMinimizable"
 
 class LtmPluginInterface
 {
@@ -32,6 +34,15 @@ public:
 struct LtmPluginHostContext
 {
     std::function<void(int, const QList<double> &)> publishChannelBatch;
+    // sourceId 隔离时间轴；values 按 sample * channelCount + channel 行优先排列。
+    std::function<void(const QString &, int, int,
+                       const QList<double> &, const QList<double> &)>
+        publishChannelSamples;
+    std::function<void(const QString &)> publishConsoleText;
+    std::function<void(const QString &,
+                       std::function<bool(const QByteArray &)>)>
+        setConsoleInputHandler;
+    std::function<void(const QString &)> clearConsoleInputHandler;
 };
 
 class LtmPluginContextAware

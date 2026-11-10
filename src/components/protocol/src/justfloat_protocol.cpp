@@ -43,8 +43,7 @@ void JustFloatProtocol::init()
 
 void JustFloatProtocol::receive(const QByteArray &bytes)
 {
-    if (bytes.isEmpty())
-        return;
+    if (bytes.isEmpty())    return;
     if (!pimpl->ring.write(
             reinterpret_cast<const uint8_t *>(bytes.constData()),
             uint16_t(bytes.size()))) {
@@ -58,10 +57,11 @@ void JustFloatProtocol::receive(const QByteArray &bytes)
 bool JustFloatProtocol::process(QList<double> &values)
 {
     values.clear();
-    while (pimpl->ring.available() >= uint16_t(kTail.size())) {
-        const int available = pimpl->ring.available();
+    RingBuffer & ring = pimpl->ring;
+    while (ring.available() >= uint16_t(kTail.size())) {
+        const int available = ring.available();
         QVarLengthArray<uint8_t, 512> bytes(available);
-        if (!pimpl->ring.peek(0, bytes.data(), uint16_t(available)))
+        if (!ring.peek(0, bytes.data(), uint16_t(available)))
             return false;
 
         int tail = -1;
@@ -76,7 +76,7 @@ bool JustFloatProtocol::process(QList<double> &values)
             return false;
 
         if (tail == 0 || (tail % int(sizeof(float))) != 0) {
-            pimpl->ring.consume(uint16_t(tail + kTail.size()));
+            ring.consume(uint16_t(tail + kTail.size()));
             continue;
         }
 
@@ -84,7 +84,7 @@ bool JustFloatProtocol::process(QList<double> &values)
         for (int offset = 0; offset < tail; offset += int(sizeof(float)))
             values.append(decodeFloat(
                 reinterpret_cast<const char *>(bytes.constData()) + offset));
-        pimpl->ring.consume(uint16_t(tail + kTail.size()));
+        ring.consume(uint16_t(tail + kTail.size()));
         return true;
     }
     return false;

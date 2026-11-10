@@ -1,0 +1,838 @@
+---
+name: ltm-agent
+description: Configure, operate, extend, and bring up LTM_Monitor. Use when an Agent needs to launch the desktop application, configure charts and device connections, consume or inject channel data through the HTTP API, adapt the LTM protocol on an MCU, reuse Modules/Components from the installed SDK, publish channel data from a plugin, or create and validate a new LTM_Monitor plugin.
+---
+
+# LTM Agent
+
+这是 LTM_Monitor 的 Agent 总入口。用户不必阅读内部实现或逐项解释软件操作；
+Agent 应自行检查仓库、完成配置、执行验证，并只询问无法从环境推断的硬件参数。
+**用户可以直接复制本文档，把它交给 Agent 即可。**
+
+本文所说的 **Agent** 不绑定某个固定产品。
+
+**Codex、Claude、DeepSeek Harness、Workbuddy、Kimi** 等，以及其他能够读取文件、
+执行命令或操作桌面的 AI
+编程助手，都属于 Agent。不同产品能力不同：缺少终端、桌面控制或硬件访问权限时，
+按本文对应边界停止并说明待人工完成的动作，不要假装已经执行。
+
+## 项目地址
+
+- 项目网址：https://www.ltm-monitor.com
+- Gitee 仓库：https://gitee.com/xiaopengyouGU/LTM_Monitor
+- 作者主页：https://gitee.com/xiaopengyouGU
+- 当前版本安装包：https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.0
+
+**开始修改前必须阅读 [ARCHITECTURE.md](ARCHITECTURE.md)。**
+该文档定义分层、对象所有权、线程边界和主数据流；本文件给出可执行流程和接口细节。
+
+## 1. 工作原则
+
+- 先检查现状，再修改。保留用户已有 `.ui`、业务逻辑和未提交改动。
+- 不跨层取数据。Agent 和外部工具通过 HTTP API 消费数据，不读取 UI 或 DataHub 内部状态。
+- `DataHub` 是设备控制、协议解析和 `ChannelData` 分发的唯一服务边界。
+- QWidget、QCustomPlot 只能在 UI 主线程访问。
+- 每个插件单实例，最多一个工作线程；首次打开才创建，重复打开复用 Widget。
+- 高频路径批量发布、限频刷新，不逐帧写日志，不增加同步阻塞。
+- 运行状态和错误通过 `LOG_INFO/LOG_WARN/LOG_ERROR` 进入 RecordService；采样热路径
+  不逐帧写日志。
+- 协议帧、CRC 和环形缓冲复用现有实现，不另写一套。
+- `AppRuntime` 是唯一组合根；不要把 Manager 放回 MainWindow，也不要新增
+  `DataHubRuntime` 一类重复抽象层。
+- 只依赖模块公共 `include/`；`*_private.h`、`src/` 内部实现不属于跨模块 SDK。
+- 保留用户已命名的 UI ObjectName 和布局。修改 `.ui` 时以 Designer 文件为源，
+  不在 C++ 中重建另一套布局。
+- 使用现有 `script.py` 和 CMake 目标做增量构建；没有明确理由不执行 `-c` 清理，
+  也不重复全量构建。
+- 只修改任务范围；未经用户明确要求不提交或推送 Git。
+
+当前版本唯一来源是 `src/ui_widgets/status_bar/include/status_bar.h`。修改版本时同步
+状态栏、在线更新和安装包，不能只改 README。
+
+### Agent 必须主动发现配置
+
+不要把自己能检查的环境信息转交给用户。Agent 应主动完成：
+
+- 从 `script.py`、CMake cache、IDE 工程、`PATH`、Qt 安装目录和已有可执行文件确认
+  Qt Kit、编译器、Debug/Release 类型和运行库 ABI。
+- 检查 DLL 依赖和同版本运行库，解决 MinGW/MSVC、Debug/Release 或 Qt DLL 缺失。
+- 枚举串口，结合目标工程、设备说明和现有配置确定 COM 口、波特率和串口参数。
+- 从工程配置、源码、网络接口、路由和用户指定设备范围确定 IP、端口与本地网卡。
+- 从工程脚本、CMake preset、现有构建产物、环境变量和 J-Link 工具确定 MCU 编译、
+  烧录与调试路径。
+- 检查仓库、文档和示例后再推断通道映射、协议和工作目录。
+
+只在以下情况询问用户：设备未连接或未上电；存在多个同等候选且无法安全区分；缺少
+无法从环境读取的凭据或业务规则；操作涉及烧录、擦除、重启、输出使能等可能影响硬件的
+动作。提问时说明已检查的证据，并只问当前阻塞所需的最少信息。
+
+## 2. 快速决策
+
+| 用户目标 | Agent 应执行 |
+| --- | --- |
+| 启动并配置上位机 | 第 3、4、5 节 |
+| 让 AI 读取或注入实时数据 | 第 6 节 |
+| MCU 对接 LTM | 第 7 节和 `examples/` |
+| 复用现有模块做二次开发 | 第 8 节 |
+| 开发新插件 | 第 9 节 |
+| 联合验收 | 第 10 节 |
+
+## 3. 启动 LTM-Monitor
+
+源码构建命令：
+
+```powershell
+python script.py -b       # Debug 构建
+python script.py -t       # 构建并运行全部测试
+python script.py -i       # Release 构建并安装 SDK
+python script.py -D       # Debug 构建并运行
+python script.py -R       # Release 构建并运行
+```
+
+修改后优先做目标级增量构建，不在没有必要时重新配置或清理整个工程：
+
+```powershell
+cmake --build build --target LTM_Monitor
+cmake --build build --target <plugin-target>
+ctest --test-dir build -R <test-name> --output-on-failure
+```
+
+安装版可执行文件：
+
+```text
+<安装目录>\LTM_Project\bin\LTM_Monitor.exe
+```
+
+源码运行目录：
+
+```text
+build\output\Debug\LTM_Monitor.exe
+build\output\Release\LTM_Monitor.exe
+```
+
+启动后先检查 API：
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8787/api/v1/health
+```
+
+正常响应：
+
+```json
+{
+  "schema": "ltm.api.v1",
+  "status": "ok",
+  "port": 8787,
+  "latest_cursor": 128,
+  "buffered_batches": 128,
+  "dropped_batches": 0
+}
+```
+
+如果连接被拒绝，依次检查程序是否运行、8787 端口是否被占用，以及
+`ApiConfig.listenAddress` 和端口配置。
+
+## 4. 配置图表
+
+图表配置路径固定为可执行文件同级的：
+
+```text
+config/chart_dialog.json
+```
+
+程序正常退出时会自动写回。需要预置配置时，先关闭正在运行的实例，再写入：
+
+```json
+{
+  "schemaVersion": 1,
+  "viewType": 0,
+  "timeMode": 0,
+  "background": 0,
+  "rangeIndex": 2,
+  "channels": [
+    {
+      "index": 0,
+      "name": "目标值",
+      "color": "#ffff4d4f",
+      "visible": true
+    },
+    {
+      "index": 1,
+      "name": "转速",
+      "color": "#ff52c41a",
+      "visible": true
+    },
+    {
+      "index": 2,
+      "name": "电流",
+      "color": "#ff1677ff",
+      "visible": true
+    }
+  ]
+}
+```
+
+- `schemaVersion`：当前为 1。
+- `viewType`：0 波形、1 频谱、2 波形+频谱、3 XY、4 四宫格。
+- `timeMode`：使用 UI 中的时间模式索引，0 为相对时间。
+- `background`：0 白色、1 黑色。
+- `rangeIndex`：时间窗口选项索引。
+- `channels`：可只列出需要覆盖的通道，未列出的保持默认。
+- 通道号从 0 开始，范围 `0..31`。
+
+## 5. 配置设备连接
+
+`ApiManager` 负责数据查询和写入，不负责打开硬件。串口、CAN-FD 和网口仍需在
+桌面 UI 中连接。Agent 有桌面控制能力时应直接完成；否则完成其余步骤后，仅让用户
+执行最后一步连接。
+
+### 串口
+
+1. 打开左侧“串口”配置页。
+2. 进入“串口调试”。
+3. 在“串口协议”选择 `LTM协议`。
+4. 设置端口、波特率、数据位、停止位、校验位。
+5. 点击“打开串口”，确认按钮变为“关闭串口”。
+
+常用参数：`115200 / 8 数据位 / 1 停止位 / None 校验`。
+
+### CAN-FD
+
+1. 选择设备厂商、设备类型、通道数和 ISO/BOSCH 标准。
+2. 设置仲裁段和数据段波特率。
+3. 点击“打开CAN-FD”。
+4. LTM-over-CANFD 上行 ID 为 `0x101`，下行 ID 为 `0x100`。
+
+### 网口
+
+1. 填写设备 IP、端口和本机网卡。
+2. 点击“打开网口”。
+3. 网口使用 TCP Client 模式，LTM 字节流与串口协议一致。
+
+### 通道写入时的时间与顺序
+
+DataHub 使用统一单调时间基准：
+
+- `ChannelData.times` 单位是秒，类型为 double。
+- 同一批多通道数据共享一拍时间戳。
+- 新数据按通道聚合，约 15ms 发布一次；首拍立即发布。
+- UI 实际值最多约 47ms 刷新一次。
+- 同通道时间必须严格单调。
+
+## 6. HTTP API
+
+默认地址：
+
+```text
+http://127.0.0.1:8787
+```
+
+API 与图表并行消费 DataHub 的同一批 `ChannelData`。Agent 应直接调用 API，
+不要从 UI 或 DataHub 内部反向获取数据。
+
+### 6.1 健康检查
+
+```http
+GET /api/v1/health
+```
+
+关键字段：
+
+- `status`：正常为 `ok`。
+- `latest_cursor`：最新发布批次序号。
+- `buffered_batches`：当前缓存批次数。
+- `dropped_batches`：因缓存溢出丢弃的累计批次数。
+
+### 6.2 每个通道的最新值
+
+```http
+GET /api/v1/channels
+```
+
+响应：
+
+```json
+{
+  "schema": "ltm.channels.v1",
+  "latest_cursor": 128,
+  "channels": [
+    {
+      "channel": 0,
+      "time": 1.25,
+      "value": 12.5,
+      "batch_seq": 128
+    }
+  ]
+}
+```
+
+`value: null` 表示该样本不是有限数。
+
+### 6.3 最新批次
+
+```http
+GET /api/v1/data/latest
+GET /api/v1/data/latest?channels=0,1,20
+```
+
+`channels` 是逗号分隔的零起始通道号。
+
+不传 `after_seq` 的 `/api/v1/data` 返回当前缓存窗口；传 `after_seq` 才做增量查询。
+
+### 6.4 游标增量读取
+
+```http
+GET /api/v1/data?after_seq=128&limit=100&channels=0,1
+```
+
+参数：
+
+- `after_seq`：只返回序号大于该值的批次。
+- `limit`：`1..1000`，默认 100。
+- `channels`：可选通道过滤。
+
+响应：
+
+```json
+{
+  "schema": "ltm.channels.v1",
+  "first_cursor": 120,
+  "latest_cursor": 128,
+  "next_cursor": 128,
+  "has_more": false,
+  "data_gap": false,
+  "batches": [
+    {
+      "sequence": 128,
+      "channels": [
+        {
+          "channel": 0,
+          "times": [1.25, 1.266],
+          "values": [12.5, 12.8]
+        }
+      ]
+    }
+  ]
+}
+```
+
+- `sequence`：批次顺序，单调递增。
+- `times`：DataHub 统一时间轴，单位秒。
+- `has_more=true`：继续用 `next_cursor` 请求。
+- `data_gap=true`：请求游标早于保留缓存，期间数据已丢失。
+
+直接调用：
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8787/api/v1/channels
+Invoke-RestMethod http://127.0.0.1:8787/api/v1/data/latest
+Invoke-RestMethod 'http://127.0.0.1:8787/api/v1/data?after_seq=0&limit=100&channels=0,1,2'
+```
+
+持续消费时保存 `next_cursor`，下一次请求使用：
+
+```text
+/api/v1/data?after_seq=<next_cursor>&limit=100
+```
+
+已安装 `read-ltm-channels` Skill 时也可运行：
+
+```powershell
+python <Skill目录>\scripts\read_ltm_channels.py stream `
+  --channels 0,1,2 --interval 0.25
+```
+
+### 6.5 写入通道批次
+
+```http
+POST /api/v1/channels/batch
+Content-Type: application/json
+```
+
+请求：
+
+```json
+{
+  "first_channel": 16,
+  "values": [12.5, 630.2, 1450.0, 87.4]
+}
+```
+
+依次写入 `CH16..CH19`：
+
+```text
+channel = first_channel + valueIndex
+```
+
+约束：
+
+- `first_channel >= 0` 且为整数。
+- `values` 非空。
+- `first_channel + values.length <= 32`。
+- 元素只能是数字或 `null`；`null` 注入 NaN。
+- 同一请求生成一拍共享时间戳。
+
+成功返回 `202 Accepted`：
+
+```json
+{
+  "accepted": true,
+  "first_channel": 16,
+  "count": 4
+}
+```
+
+PowerShell 示例：
+
+```powershell
+Invoke-RestMethod -Method Post `
+  -Uri http://127.0.0.1:8787/api/v1/channels/batch `
+  -ContentType 'application/json' `
+  -Body '{"first_channel":16,"values":[12.5,630.2,1450.0,87.4]}'
+```
+
+写入仅在 API 监听回环地址且 `ApiConfig.allowChannelWrite=true` 时可用，否则返回
+`403 Forbidden`。不要与真实设备插件同时写同一组通道。
+
+## 7. MCU 接入 LTM
+
+复用这些源码，不重写协议逻辑：
+
+| 角色 | 文件 |
+| --- | --- |
+| 协议本体 | `examples/protocol/protocol.c/.h` |
+| 应用接口 | `examples/protocol/ltm_commut.c/.h` |
+| STM32 示例 | `examples/STM32/STM32F103C8T6.zip` |
+| Renesas 示例 | `examples/Renesas/RA6T2.zip` |
+| 批量 UART 接收 | `examples/BootLoader/IAP-UDS/ra8t2_CPU0/port/port_uart.c` |
+| 多帧调度 | `examples/BootLoader/IAP-UDS/ra8t2_CPU0/core/bootloader.c` |
+
+接入新 MCU 时，把 `protocol.[ch]` 和 `ltm_commut.[ch]` 放入目标工程的独立协议目录，
+并把两个 `.c` 文件、协议头文件搜索路径加入目标构建系统。不要复制到多个目录形成
+多份协议状态。
+
+帧格式：
+
+```text
+B9 A5 | data_type | data_len | payload[N] | CRC16
+```
+
+协议为小端，单帧载荷最多 128 字节，帧固定开销 6 字节。
+
+最小接入：
+
+```cpp
+#include "protocol/ltm_commut.h"
+
+static uint8_t payload[PROTOCOL_DATA_SIZE];
+static ltm_curves curves;
+
+static void ltm_send(uint8_t *data, uint16_t len)
+{
+    uart_write_all(data, len);               // 替换为目标平台驱动
+}
+
+static void handle_frame(uint8_t type, uint8_t *data, uint16_t len)
+{
+    switch (type) {
+    case Data_Target:
+        break;
+    case Data_CMD_Start:
+        break;
+    case Data_CMD_Stop:
+        break;
+    default:
+        break;
+    }
+}
+
+void ltm_init(void)
+{
+    uart_init();
+    ltm_commut_init();
+    ltm_commut_set_send(ltm_send);
+    uart_set_rx_callback(ltm_commut_recv);
+}
+
+void ltm_tick(void)
+{
+    uint8_t type;
+    uint16_t len;
+    while (ltm_commut_process(&type, payload, &len))
+        handle_frame(type, payload, len);
+}
+
+void publish_sample(float target, float speed, float current)
+{
+    curves.size = 3;
+    curves.values[0] = target;
+    curves.values[1] = speed;
+    curves.values[2] = current;
+    ltm_commut_send_curves(&curves);
+}
+```
+
+规则：
+
+- UART 收到任意长度字节块后直接调用 `ltm_commut_recv()`。
+- `ltm_commut_process()` 只能有一个消费者，并用 `while` 排空。
+- UART DMA 发送前复制到独立缓冲，或等上一帧完成，不能覆盖协议静态发送缓冲。
+- CAN-FD 上行用 `0x101`，下行用 `0x100`；LTM 帧按顺序 64 字节分片。
+- 实现 `Data_Target`、PID、周期、启停和文本命令的业务回调。
+- 无硬件时只能报告编译和软件测试结果，不能声称上机通过。
+
+## 8. Modules / Components SDK
+
+执行 `python script.py -i` 后，安装前缀默认是 `D:/LTM_Project`：
+
+```text
+D:/LTM_Project/
+├── bin/        EXE、模块 DLL、Qt DLL、第三方 DLL、plugins/
+├── include/    公共头文件，按 module/component 分目录
+├── lib/        MinGW 导入库 *.dll.a
+└── plugins/    Qt 插件目录
+```
+
+主要公共接口：
+
+| 能力 | 头文件 | 库 |
+| --- | --- | --- |
+| 测控服务 | `include/data_hub/data_hub.h` | `data_hub` |
+| HTTP API | `include/api/api_manager.h` | `api` |
+| 图表 | `include/chart/chart_manager.h` | `chart` |
+| 串口 | `include/serial/serial_manager.h` | `serial` |
+| CAN-FD | `include/canfd/canfd_manager.h` | `canfd` |
+| 网口 | `include/ethernet/ethernet_manager.h` | `ethernet` |
+| 记录 | `include/record/record_service.h` | `record_service` |
+| LTM/VOFA+/Modbus | `include/protocol/` | `protocol` |
+| DBC/JSON 位解析 | `include/data_map/data_map.h` | `data_map` |
+| 信号到图表映射 | `include/chart_map/chart_map.h` | `chart_map` |
+| UDS 升级引擎 | `include/uds_server/uds_server.h` | `uds_server` |
+| 插件 ABI | `include/plugin/ltm_plugin_interface.h` | 头文件接口，无运行库 |
+
+SDK 当前没有导出 CMake package target，外部工程需要显式包含目录并链接
+`lib/*.dll.a`。示例：
+
+```cmake
+cmake_minimum_required(VERSION 3.19)
+project(ltm_extension LANGUAGES CXX)
+
+set(LTM_SDK_ROOT "D:/LTM_Project")
+find_package(Qt6 6.2 REQUIRED COMPONENTS Core Gui Widgets)
+qt_standard_project_setup()
+
+add_executable(ltm_extension main.cpp)
+target_include_directories(ltm_extension PRIVATE
+    "${LTM_SDK_ROOT}/include/chart"
+    "${LTM_SDK_ROOT}/include/serial"
+    "${LTM_SDK_ROOT}/include/data_hub"
+)
+target_link_libraries(ltm_extension PRIVATE
+    Qt::Core Qt::Gui Qt::Widgets
+    "${LTM_SDK_ROOT}/lib/libchart.dll.a"
+    "${LTM_SDK_ROOT}/lib/libserial.dll.a"
+    "${LTM_SDK_ROOT}/lib/libcanfd.dll.a"
+    "${LTM_SDK_ROOT}/lib/libethernet.dll.a"
+    "${LTM_SDK_ROOT}/lib/libprotocol.dll.a"
+    "${LTM_SDK_ROOT}/lib/libdata_hub.dll.a"
+)
+```
+
+运行时必须使用主程序同目录的 DLL 和同一套 Qt/MinGW 运行库。不要把不同版本的
+模块 DLL 混用；ABI 不一致时应在进程启动或插件加载阶段失败，而不是忽略错误继续运行。
+
+### DataHub
+
+`DataHub` 拥有 Serial、Ethernet、CAN-FD 和自己的工作线程。外部应用直接组合服务，
+不要自行把 Manager 暴露给 UI：
+
+```cpp
+DataHub hub;
+QString error;
+if (!hub.start(&error))
+    return;
+
+QObject::connect(&hub, &DataHub::channelDataReady,
+                 [](const QList<ChannelData> &batch) {
+    // 与图表、API 消费同一批数据
+});
+
+DHubSerialConfig serial;
+serial.port = 0;
+serial.baud = 115200;
+hub.openSerial(serial);
+```
+
+### ChartManager
+
+用于独立图表程序或插件内的高级可视化。QWidget 必须在 UI 线程创建：
+
+```cpp
+ChartManager chart(32);
+chart.start();
+chart.setChannelName(0, "转速");
+chart.addData(0, 1250.0);
+QWidget *view = chart.getViewWidget(0);
+```
+
+其他公共能力：
+
+- `DataStorage`：环形存储、按时间范围查询、M4/LTTB 降采样。
+- `DataImporter` / `DataExporter`：CSV 导入导出。
+- `computeFFT()`：频谱计算。
+- `View_Waveform`、`View_Spectrum`、`View_WaveformSpectrum`、`View_XY`、
+  `View_QuadGrid` 五类视图。
+
+### 传输与协议
+
+- `SerialManager`：只负责字节收发；打开后监听 `serialDataUpdated`。
+- `CanfdManager`：内部工作线程，批量接收 `canfdDataUpdated`，`timestampUs`
+  可与 DataHub 时间轴对齐。
+- `EthernetManager`：TCP Client 字节流，不解析 LTM。
+- `LtmProtocol`：`package()`、`receive()`、循环 `process()`；支持跨分片重组。
+- `DataMap`：DBC/JSON 位解码；`ChartMap`：信号源到图表槽位映射。
+- `UdsServer`：硬件无关升级状态机，传输层负责送包和回包。
+
+## 9. 插件开发
+
+插件 ABI 位于 `src/components/plugin/include/ltm_plugin_interface.h`，当前
+`LTM_PLUGIN_API_VERSION == 2`。插件是 Qt `MODULE` DLL，不需要修改 `MainWindow`。
+
+### 9.1 最小插件
+
+```cpp
+#include <QObject>
+#include <QPointer>
+#include "ltm_plugin_interface.h"
+
+class DemoPlugin final : public QObject, public LtmPluginInterface
+{
+    Q_OBJECT
+    Q_PLUGIN_METADATA(IID LtmPluginInterface_iid FILE "demo_plugin.json")
+    Q_INTERFACES(LtmPluginInterface)
+public:
+    quint32 apiVersion() const override { return LTM_PLUGIN_API_VERSION; }
+    QString pluginId() const override { return "ltm.demo"; }
+    QString displayName() const override { return "Demo"; }
+    QIcon pluginIcon() const override { return QIcon(":/icons/demo.svg"); }
+    QWidget *createWidget() override;
+    void releasePlugin() override;
+private:
+    QPointer<QWidget> m_widget;
+};
+```
+
+元数据文件：
+
+```json
+{
+  "id": "ltm.demo",
+  "name": "Demo",
+  "version": "1.0.0",
+  "apiVersion": 2
+}
+```
+
+CMake：
+
+```cmake
+add_library(demo MODULE
+    include/demo_plugin.h
+    src/demo_plugin.cpp
+)
+target_link_libraries(demo PRIVATE Qt::Core Qt::Gui Qt::Widgets plugin_api)
+set_target_properties(demo PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "demo"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/plugins"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/plugins"
+)
+```
+
+仓库内置插件还需在 `plugins/CMakeLists.txt` 添加
+`add_subdirectory(demo)`，并在根 `CMakeLists.txt` 增加安装规则。只由用户导入的
+外部插件不需要修改主工程，单独构建 DLL 后通过“插件 -> 导入”加入即可。
+
+独立 SDK 工程没有 `plugin_api` target，改为：
+
+```cmake
+target_include_directories(demo PRIVATE "${LTM_SDK_ROOT}/include/plugin")
+```
+
+### 9.2 生命周期与线程
+
+- `createWidget()` 首次调用创建窗口；重复调用必须返回同一个指针。
+- 工作线程在首次打开时懒创建，插件最多一个工作线程。
+- 重复点击菜单只重新显示已有 Widget，不能重复建线程。
+- `releasePlugin()` 必须先停止 Worker、`quit()`/`wait()`，再删除 Widget。
+- Worker 不操作 QWidget；通过 queued signal 把结果送回 UI 线程。
+- 高频采集在 Worker 内聚合，再批量发给 UI 或通道发布接口。
+- 插件不要链接或创建 `PluginHost`，宿主负责加载；插件也不能绕过回调直接持有
+  `DataHub`。
+
+### 9.3 向图表发布通道
+
+插件需要发布通道时实现 `LtmPluginContextAware`：
+
+```cpp
+class DemoPlugin : public QObject,
+                   public LtmPluginInterface,
+                   public LtmPluginContextAware
+{
+    // ... Q_PLUGIN_METADATA 和其他接口
+    void setHostContext(const LtmPluginHostContext &context) override
+    {
+        m_context = context;
+    }
+
+private:
+    LtmPluginHostContext m_context;
+};
+```
+
+发布连续通道批次：
+
+```cpp
+if (m_context.publishChannelBatch)
+    m_context.publishChannelBatch(16, {torque, speed, power, position});
+```
+
+这会走 `DataHub::publishChannelBatch()`，与真实设备、图表和 API 使用同一通道语义。
+插件不得直接依赖 `DataHub`。
+
+批量读取 RTT 等多拍数据时，使用数据源自己的秒时间轴：
+
+```cpp
+QList<double> times = {0.000, 0.001, 0.002};
+// 行优先：每拍依次排列连续通道值。
+QList<double> values = {
+    torque0, speed0,
+    torque1, speed1,
+    torque2, speed2
+};
+if (m_context.publishChannelSamples)
+    m_context.publishChannelSamples(
+        QStringLiteral("ltm.jlink.rtt"), 24, 2, times, values);
+```
+
+`sourceId` 用于隔离多个插件的时间轴。DataHub 会把每个数据源首拍对齐到自己的
+单调时间轴；源时间回退或流中断超过 1 秒时自动重锚，后续时间保持严格递增。
+`values` 长度必须等于 `times.size() * channelCount`，通道号按
+`firstChannel + (sample * channelCount + channel)` 映射。
+
+需要把 RTT、printf 或调试信息写入控制台时使用：
+
+```cpp
+if (m_context.publishConsoleText)
+    m_context.publishConsoleText(QStringLiteral("RTT: boot complete\n"));
+```
+
+文本由 DataHub 的 `consoleTextReady` 信号转发给表现层。插件不得直接访问
+`ConsoleWidget`，DataHub 也不依赖任何 UI 类型。
+
+RTT 等需要接管控制台下发的插件，在会话开始时注册输入 sink：
+
+```cpp
+m_context.setConsoleInputHandler(
+    QStringLiteral("ltm.jlink.rtt"),
+    [manager](const QByteArray &data) {
+        return manager->writeRtt(0, data);
+    });
+```
+
+控制台发送先经过 DataHub；sink 接受时直接写入 RTT，没有 sink 时回退到原串口/
+CAN-FD/网口发送路由。停止 RTT 或释放插件时必须调用：
+
+```cpp
+m_context.clearConsoleInputHandler(QStringLiteral("ltm.jlink.rtt"));
+```
+
+### 9.4 插件文件与导入删除
+
+- 构建输出：`build/output/Release/plugins/demo.dll`。
+- 安装位置：`<LTM_Monitor.exe>/plugins/demo.dll`。
+- 主菜单“插件 -> 导入”可复制并立即加载 DLL。
+- 右键插件菜单项可删除；宿主先释放插件，再卸载并删除文件。
+- 插件加载时先创建影子副本；重复 ID、错误 API 版本或无效接口会被拒绝。
+- 插件必须使用与主程序相同的 Qt 版本、架构和编译器 ABI。
+
+新插件实现顺序：
+
+1. 从 `fat_fish` 复制最小入口，从 `image_display` 参考资源、隐藏页面停止计算和
+   单线程生命周期，从 `dynamo` 参考串口采集与批量通道发布。
+2. 建立 `include/`、`src/`、可选 `ui/`、`images/` 和 `tests/`，不要新增空泛的
+   `core/`、`widget/` 多层目录。
+3. 实现插件接口、Widget 和可选 Manager/Worker；需要 `.ui` 时使用 Qt Designer，
+   保持用户定义的 ObjectName。
+4. 为接口契约、重复打开、关闭释放和关键协议写测试；把测试目标接入插件
+   `tests/CMakeLists.txt`。
+5. 先构建插件目标，再增量构建主程序；安装/复制到 `bin/plugins` 后做导入、重复
+   打开、覆盖和删除验证。
+
+若希望新插件的测试被 `python script.py -t` 自动纳入，还要在 `script.py` 的测试
+配置中增加插件的 `*_BUILD_TESTS` CMake 选项；外部独立插件则在自己的工程中运行
+CTest。
+
+开发完成后至少验证：
+
+```powershell
+python script.py -t
+```
+
+并确认：接口版本、唯一 ID、单实例、线程退出、窗口复用、导入覆盖、删除文件和
+通道发布均正常。参考实现优先看 `plugins/fat_fish`（最小插件）和
+`plugins/image_display`、`plugins/dynamo`（线程和异步数据）。
+
+## 10. 联调与验收
+
+### 上位机
+
+- LTM-Monitor 启动，`/api/v1/health` 返回 `ok`。
+- 图表 JSON 重启后恢复通道名、颜色、可见性和视图。
+- 串口/CAN-FD/网口连接后，`/api/v1/channels` 持续更新。
+- 游标查询的 `sequence` 单调递增，必要时正确提示 `data_gap`。
+- `/api/v1/channels/batch` 写入后可从同一 API 回读。
+
+### MCU
+
+- 完整帧、半帧、粘包、噪声前缀、CRC 错误均可恢复。
+- `ltm_commut_process()` 一次调用能排空多条缓存帧。
+- UART DMA 和 CAN-FD 64 字节分片无截断、错位。
+- 目标值、PID、采样周期、启停和文本命令进入业务逻辑。
+
+### 二次开发
+
+- `python script.py -b` 或目标构建成功。
+- `python script.py -t` 通过相关测试。
+- SDK 使用相同 Qt/MinGW 运行库，DLL 可加载。
+- 插件重复打开不增加线程，关闭/卸载不残留 Worker。
+- Agent 发布通道后，图表和 HTTP API 同时可见。
+
+## 11. 一键任务模板
+
+将下面内容交给 Agent，只补充硬件和业务参数：
+
+```text
+阅读 documents/LTM-Agent.skills 和 documents/ARCHITECTURE.md，
+把本机 LTM-Monitor 和 <目标工程> 完成联调。
+
+上位机：
+- 安装或构建路径：<...>
+- 通讯方式：<UART / CAN-FD / Ethernet>
+- 参数：<COM、波特率、IP:端口或 CAN-FD 速率>
+- 图表通道：<CH0=...，CH1=...，...>
+
+MCU：
+- 工程路径：<...>
+- 编译与烧录命令：<...>
+- 发送函数、接收机制、周期调用位置：<...>
+- 采样周期：<... ms>
+
+要求：
+1. 启动 LTM-Monitor，配置图表并验证 API。
+2. 有桌面权限时完成设备连接；没有时只请求用户执行连接动作。
+3. 按 examples/protocol 接入 MCU，不重写帧格式和环形缓冲。
+4. 编译、测试并用 HTTP API 验证通道数据和控制命令。
+5. 如需扩展，优先复用 Modules/Components；新功能优先做插件。
+6. 输出修改文件、构建结果、API 验证、上机验证和未完成项。
+```

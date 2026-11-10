@@ -1,5 +1,6 @@
 #include "chart_controller.h"
 #include "qcustomplot.h"
+#include <QMenu>
 #include <QMouseEvent>
 #include <limits>
 
@@ -40,6 +41,8 @@ public:
     void updateData(int channel, const QList<double>& x, const QList<double>& y);
     void updateSpectrum(const QList<double>& freq, const QList<double>& mag);
     void setXYData(const QList<double>& xValues, const QList<double>& yValues);
+    void beginDataBatch();
+    void endDataBatch();
     void addChannel(int channel, const QString& name = QString(), const QColor& color = Qt::red);
     void removeChannel(int channel);
     void setChannelVisible(int channel, bool visible);
@@ -58,10 +61,16 @@ public:
     void setViewRange(double min, double max);
     void setAbsTime(bool enabled);
     void setAutoFollow(bool enabled);
+    void setAutoScaleY(bool enabled);
+    void resetAutoMode();
+    void setMeasurementEnabled(bool enabled);
     ViewType viewType() const;
     QList<int> channels() const;
     bool absTime() const;
     bool autoFollow() const;
+    bool autoScaleY() const;
+    bool measurementEnabled() const;
+    bool updatesPaused() const;
     QPair<double,double> viewRange() const;
     void setInteraction(bool drag, bool zoom);
     void setRangeDragAxes(bool x, bool y);
@@ -70,11 +79,36 @@ public:
     void replotQueued();
 
 private:
+    struct MeasurementGraph {
+        QCPGraph *graph = nullptr;
+        QCPItemTracer *first = nullptr;
+        QCPItemTracer *second = nullptr;
+    };
+
+    struct MeasurementState {
+        bool enabled = false;
+        QCPAxisRect *rect = nullptr;
+        QCPItemStraightLine *lines[2] = {nullptr, nullptr};
+        QCPItemText *text = nullptr;
+        int draggingLine = -1;
+        QList<MeasurementGraph> graphs;
+        QCP::Interactions interactionsBefore;
+    };
+
     // 内部工具：图例同步 / 窗口极值扫描 / 自适应范围（10% 余量 + 5% 迟滞）
     void applyVisible(QCPAbstractPlottable *item, bool visible, QCPLegend *legend = nullptr);
     bool scanWindow(const QCPGraph *graph, double xLow, double xHigh, double &yMin, double &yMax) const;
     bool rangeDiffers(const QCPAxis *axis, double newMin, double newMax) const;
     bool applyAutoRange(QCPAxis *axis, double vMin, double vMax);
+    void wireXAxis(QCPAxis *axis);
+    void wireYAxis(QCPAxis *axis);
+    void rescaleAllY();
+    void rescaleSpectrumY();
+    QCPAxisRect *measurementRectAt(const QPoint &position) const;
+    void startMeasurement(QCPAxisRect *rect);
+    void stopMeasurement();
+    void clearMeasurementItems();
+    void refreshMeasurement();
 
     ChartController *m_owner = nullptr;
     QCustomPlot* plot = nullptr;
@@ -91,8 +125,12 @@ private:
     QHash<int,bool> m_visible;             // 通道可见性缓存（波形/频谱/XY 共用）
     bool         m_absTime = false;        // true=绝对时间，false=相对时间
     bool         m_autoFollow = true;      // 自动跟随最新（用户拖拽/设范围后置 false）
+    bool         m_autoScaleY = true;      // Y 轴自动缩放（独立于 X 跟随）
+    bool         m_dataBatching = false;   // true=多通道数据正在批量写入
+    bool         m_updatingAxes = false;   // 程序化改轴范围时屏蔽用户交互判定
     QPair<double,double> m_viewRange = {0.0, 0.0};   // 视图显示范围（手动模式时有效）
     bool         m_fullReplotPending = true;         // true=需要整图重绘（首帧/轴范围/外观/布局变化）
+    MeasurementState m_measurement;
 };
 
 // ============================================================
@@ -127,20 +165,108 @@ ChartController::Private::Private(ChartController *owner, QWidget *parent)
 
     // 鼠标移动：上报坐标（高频，调用方自行节流）
     connect(plot, &QCustomPlot::mouseMove, owner, [this](QMouseEvent *e) {
+        if (m_measurement.enabled && m_measurement.draggingLine >= 0
+            && m_measurement.rect) {
+            QCPAxis *axis = m_measurement.rect->axis(QCPAxis::atBottom);
+            const double x = axis->pixelToCoord(e->pos().x());
+            QCPItemStraightLine *line =
+                m_measurement.lines[m_measurement.draggingLine];
+            line->point1->setCoords(x, line->point1->coords().y());
+            line->point2->setCoords(x, line->point2->coords().y());
+            refreshMeasurement();
+        }
         QCPAxis *x = plot->xAxis;
         QCPAxis *y = plot->yAxis;
         emit m_owner->mouseMove(x->pixelToCoord(e->pos().x()), y->pixelToCoord(e->pos().y()));
     });
-    // X 轴范围变化（用户拖拽/缩放）：更新视图状态并通知 ChartManager
-    connect(plot->xAxis, static_cast<RangeChangedSig>(&QCPAxis::rangeChanged),
-            owner, [this](const QCPRange &r) {
-                m_viewRange = QPair<double,double>(r.lower, r.upper);
-                m_autoFollow = false;                    // 用户拖拽/缩放 -> 切手动
-                emit m_owner->rangeChanged(r.lower, r.upper);
-            });
+    connect(plot, &QCustomPlot::mousePress, owner, [this](QMouseEvent *event) {
+        if (!m_measurement.enabled || !m_measurement.rect
+            || event->button() != Qt::LeftButton) {
+            return;
+        }
+        QCPAxis *axis = m_measurement.rect->axis(QCPAxis::atBottom);
+        m_measurement.draggingLine = -1;
+        int nearestDistance = 9;
+        for (int i = 0; i < 2; ++i) {
+            QCPItemStraightLine *line = m_measurement.lines[i];
+            if (!line)
+                continue;
+            const int distance = qAbs(
+                axis->coordToPixel(line->point1->coords().x())
+                - event->pos().x());
+            if (distance < nearestDistance) {
+                nearestDistance = distance;
+                m_measurement.draggingLine = i;
+            }
+        }
+        if (m_measurement.draggingLine >= 0)
+            plot->setCursor(Qt::SizeHorCursor);
+    });
+    connect(plot, &QCustomPlot::mouseRelease, owner,
+            [this](QMouseEvent *) {
+        m_measurement.draggingLine = -1;
+        if (m_measurement.enabled)
+            plot->unsetCursor();
+    });
+    wireXAxis(plot->xAxis);
+    wireYAxis(plot->yAxis);
+
+    connect(plot, &QCustomPlot::mouseDoubleClick, owner,
+            [this](QMouseEvent *) { resetAutoMode(); });
+    plot->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(plot, &QWidget::customContextMenuRequested, owner,
+            [this](const QPoint &position) {
+        QMenu menu(plot);
+        QAction *autoScaleY = menu.addAction(QStringLiteral("Y轴自动缩放"));
+        autoScaleY->setCheckable(true);
+        autoScaleY->setChecked(m_autoScaleY);
+        menu.addSeparator();
+        QAction *measure = menu.addAction(QStringLiteral("测量"));
+        measure->setCheckable(true);
+        measure->setChecked(m_measurement.enabled);
+        QAction *selected = menu.exec(plot->mapToGlobal(position));
+        if (selected == autoScaleY) {
+            setAutoScaleY(!m_autoScaleY);
+        } else if (selected == measure) {
+            if (m_measurement.enabled)
+                stopMeasurement();
+            else
+                startMeasurement(measurementRectAt(position));
+        }
+    });
 }
 
 ChartController::Private::~Private() = default;
+
+void ChartController::Private::wireXAxis(QCPAxis *axis)
+{
+    if (!axis)
+        return;
+    connect(axis, static_cast<RangeChangedSig>(&QCPAxis::rangeChanged),
+            m_owner, [this](const QCPRange &range) {
+        if (m_updatingAxes)
+            return;
+        m_viewRange = QPair<double, double>(range.lower, range.upper);
+        const bool wasAuto = m_autoFollow;
+        m_autoFollow = false;
+        emit m_owner->rangeChanged(range.lower, range.upper);
+        if (wasAuto)
+            emit m_owner->autoFollowChanged(false);
+    });
+}
+
+void ChartController::Private::wireYAxis(QCPAxis *axis)
+{
+    if (!axis)
+        return;
+    connect(axis, static_cast<RangeChangedSig>(&QCPAxis::rangeChanged),
+            m_owner, [this](const QCPRange &) {
+        if (m_updatingAxes || !m_autoScaleY)
+            return;
+        m_autoScaleY = false;
+        emit m_owner->autoScaleYChanged(false);
+    });
+}
 
 QWidget* ChartController::Private::getWidget() const
 {
@@ -178,13 +304,8 @@ void ChartController::Private::setViewType(ViewType type)
         if (plot->legend)
             spectrumGraph->addToLegend();
 
-        connect(specRect->axis(QCPAxis::atBottom),
-                static_cast<RangeChangedSig>(&QCPAxis::rangeChanged),
-                m_owner, [this](const QCPRange &r) {
-                    m_viewRange = QPair<double,double>(r.lower, r.upper);
-                    m_autoFollow = false;
-                    emit m_owner->rangeChanged(r.lower, r.upper);
-                });
+        wireXAxis(specRect->axis(QCPAxis::atBottom));
+        wireYAxis(specRect->axis(QCPAxis::atLeft));
     } else if (type == View_Spectrum) {
         // 纯频谱：直接在默认轴矩形上画频谱曲线
         spectrumGraph = plot->addGraph();
@@ -225,6 +346,10 @@ void ChartController::Private::setViewType(ViewType type)
                 QCPAxis *bx = rect->axis(QCPAxis::atBottom);
                 QCPAxis *ly = rect->axis(QCPAxis::atLeft);
                 QCPAxis *ty = rect->axis(QCPAxis::atTop);
+                if (bx != plot->xAxis)
+                    wireXAxis(bx);
+                if (ly != plot->yAxis)
+                    wireYAxis(ly);
                 bx->setLabel(row == 1 ? QString("时间 [s]") : QString());
                 ly->setLabel(col == 0 ? QString("数值") : QString());
                 applySparseSubTicks(bx);
@@ -255,6 +380,10 @@ void ChartController::Private::setViewType(ViewType type)
 
 void ChartController::Private::clear()
 {
+    if (m_measurement.enabled) {
+        const QSignalBlocker blocker(m_owner);
+        setMeasurementEnabled(false);
+    }
     // 先删除所有 plottable，再删除 specRect，避免 graph 继续持有已释放的坐标轴。
     // 图例项持有 plottable 指针：先逐个摘掉四宫格图例项，再删曲线，避免悬挂指针
     for (int i = 0; i < quadGraphs.size() && i < quadLegends.size(); ++i)
@@ -297,6 +426,8 @@ void ChartController::Private::clearData()
 
 void ChartController::Private::updateData(int channel, const QList<double>& x, const QList<double>& y)
 {
+    if (m_measurement.enabled)
+        return;
     if (type == View_XY) {
         // XY 由 ChartManager 在整批结果齐备后统一调用 setXYData()。
         return;
@@ -304,15 +435,39 @@ void ChartController::Private::updateData(int channel, const QList<double>& x, c
     QCPGraph *graph = graphs.value(channel, nullptr);
     if (!graph) return;
     graph->setData(x, y, true);                 // Qt6 中 QList/QVector 同型，直接传入
-    if (type == View_QuadGrid)
-        rescaleGraphY(graph);                   // 四宫格：每个面板独立自适应 Y 轴
-    else
-        rescaleYToWindow();                     // 单波形视图：共享 Y 轴自适应
+    if (m_autoScaleY && !m_dataBatching) {
+        if (type == View_QuadGrid)
+            rescaleGraphY(graph);               // 四宫格：每个面板独立自适应 Y 轴
+        else
+            rescaleYToWindow();                 // 单波形视图：共享 Y 轴自适应
+    }
+}
+
+void ChartController::Private::beginDataBatch()
+{
+    if (!m_measurement.enabled)
+        m_dataBatching = true;
+}
+
+void ChartController::Private::endDataBatch()
+{
+    if (!m_dataBatching)
+        return;
+    m_dataBatching = false;
+    if (!m_autoScaleY || m_measurement.enabled)
+        return;
+
+    if (type == View_QuadGrid) {
+        for (QCPGraph *graph : qAsConst(quadGraphs))
+            rescaleGraphY(graph);
+    } else if (type == View_Waveform || type == View_WaveformSpectrum) {
+        rescaleYToWindow();
+    }
 }
 
 void ChartController::Private::updateSpectrum(const QList<double>& freq, const QList<double>& mag)
 {
-    if (!spectrumGraph) return;
+    if (!spectrumGraph || m_measurement.enabled) return;
     spectrumGraph->setData(freq, mag, true);
 
     // 频率轴按当前数据自适应；Y 轴采用与波形视图相同的“余量 + 迟滞”策略。
@@ -337,7 +492,7 @@ void ChartController::Private::updateSpectrum(const QList<double>& freq, const Q
     }
 
     // 迟滞：新的 Y 范围与当前范围差异小于 5% 时不重设，避免频谱上下抖动。
-    if (rangeDiffers(vx, yMin, yMax)) {
+    if (m_autoScaleY && rangeDiffers(vx, yMin, yMax)) {
         vx->setRange(yMin, yMax);
         rangeChanged = true;
     }
@@ -351,7 +506,7 @@ void ChartController::Private::updateSpectrum(const QList<double>& freq, const Q
 
 void ChartController::Private::setXYData(const QList<double>& xValues, const QList<double>& yValues)
 {
-    if (type != View_XY || !xyCurve) return;
+    if (type != View_XY || !xyCurve || m_measurement.enabled) return;
 
     // X/Y 就是同一批结果里两个通道的原始数值，直接按下标配对写入。
     // 数据不足时保留上一帧，避免某一批不完整把李萨如曲线清空。
@@ -381,8 +536,10 @@ void ChartController::Private::setXYData(const QList<double>& xValues, const QLi
     // 程序化改范围不触发 rangeChanged（那是用户拖拽入口）
     plot->xAxis->blockSignals(true);
     plot->yAxis->blockSignals(true);
-    applyAutoRange(plot->xAxis, xMin, xMax);
-    applyAutoRange(plot->yAxis, yMin, yMax);
+    if (m_autoFollow)
+        applyAutoRange(plot->xAxis, xMin, xMax);
+    if (m_autoScaleY)
+        applyAutoRange(plot->yAxis, yMin, yMax);
     plot->xAxis->blockSignals(false);
     plot->yAxis->blockSignals(false);
 }
@@ -489,7 +646,10 @@ bool ChartController::Private::applyAutoRange(QCPAxis *axis, double vMin, double
     const double newMin = vMin - pad;
     const double newMax = vMax + pad;
     if (!rangeDiffers(axis, newMin, newMax)) return false;
+    const bool wasUpdating = m_updatingAxes;
+    m_updatingAxes = true;
     axis->setRange(newMin, newMax);
+    m_updatingAxes = wasUpdating;
     m_fullReplotPending = true;          // 轴范围变化：整图重绘（网格/刻度需重算）
     return true;
 }
@@ -519,6 +679,226 @@ void ChartController::Private::rescaleGraphY(QCPGraph *graph)
     if (!scanWindow(graph, xr.lower, xr.upper, yMin, yMax))
         return;
     applyAutoRange(graph->valueAxis(), yMin, yMax);   // 四宫格：每个面板独立自适应
+}
+
+void ChartController::Private::rescaleSpectrumY()
+{
+    if (!spectrumGraph || spectrumGraph->data()->isEmpty())
+        return;
+    double maxValue = 0.0;
+    for (auto it = spectrumGraph->data()->constBegin();
+         it != spectrumGraph->data()->constEnd(); ++it) {
+        maxValue = qMax(maxValue, it->value);
+    }
+    applyAutoRange(spectrumGraph->valueAxis(), 0.0,
+                   maxValue > 0.0 ? maxValue : 1.0);
+}
+
+void ChartController::Private::rescaleAllY()
+{
+    if (!m_autoScaleY)
+        return;
+    if (type == View_QuadGrid) {
+        for (QCPGraph *graph : qAsConst(quadGraphs))
+            rescaleGraphY(graph);
+    } else if (type == View_Spectrum) {
+        rescaleSpectrumY();
+    } else if (type == View_WaveformSpectrum) {
+        rescaleYToWindow();
+        rescaleSpectrumY();
+    } else if (type == View_XY && xyCurve && !xyCurve->data()->isEmpty()) {
+        double minValue = std::numeric_limits<double>::max();
+        double maxValue = std::numeric_limits<double>::lowest();
+        for (auto it = xyCurve->data()->constBegin();
+             it != xyCurve->data()->constEnd(); ++it) {
+            minValue = qMin(minValue, it->value);
+            maxValue = qMax(maxValue, it->value);
+        }
+        applyAutoRange(plot->yAxis, minValue, maxValue);
+    } else {
+        rescaleYToWindow();
+    }
+}
+
+QCPAxisRect *ChartController::Private::measurementRectAt(
+    const QPoint &position) const
+{
+    for (int i = 0; i < plot->axisRectCount(); ++i) {
+        QCPAxisRect *rect = plot->axisRect(i);
+        if (rect && rect->rect().contains(position))
+            return rect;
+    }
+    return plot->axisRect();
+}
+
+void ChartController::Private::startMeasurement(QCPAxisRect *rect)
+{
+    if (!rect || m_measurement.enabled)
+        return;
+
+    QCPAxis *xAxis = rect->axis(QCPAxis::atBottom);
+    QCPAxis *yAxis = rect->axis(QCPAxis::atLeft);
+    if (!xAxis || !yAxis)
+        return;
+    const QCPRange xRange = xAxis->range();
+    const QCPRange yRange = yAxis->range();
+    const double lineX[2] = {
+        xRange.lower + xRange.size() / 3.0,
+        xRange.lower + xRange.size() * 2.0 / 3.0
+    };
+    const QColor lineColors[2] = {
+        QColor(230, 126, 34),
+        QColor(41, 128, 185)
+    };
+
+    m_measurement = MeasurementState();
+    m_measurement.rect = rect;
+    m_measurement.interactionsBefore = plot->interactions();
+
+    for (int i = 0; i < 2; ++i) {
+        auto *line = new QCPItemStraightLine(plot);
+        line->setClipToAxisRect(true);
+        line->setClipAxisRect(rect);
+        line->point1->setType(QCPItemPosition::ptPlotCoords);
+        line->point2->setType(QCPItemPosition::ptPlotCoords);
+        line->point1->setAxes(xAxis, yAxis);
+        line->point2->setAxes(xAxis, yAxis);
+        line->point1->setCoords(lineX[i], yRange.lower);
+        line->point2->setCoords(lineX[i], yRange.upper);
+        line->setPen(QPen(lineColors[i], 2));
+        line->setSelectedPen(QPen(lineColors[i], 3));
+        m_measurement.lines[i] = line;
+    }
+
+    m_measurement.text = new QCPItemText(plot);
+    m_measurement.text->setClipToAxisRect(true);
+    m_measurement.text->setClipAxisRect(rect);
+    m_measurement.text->position->setType(QCPItemPosition::ptAxisRectRatio);
+    m_measurement.text->position->setAxisRect(rect);
+    m_measurement.text->position->setCoords(0.02, 0.04);
+    m_measurement.text->setPositionAlignment(Qt::AlignTop | Qt::AlignLeft);
+    m_measurement.text->setPadding(QMargins(6, 4, 6, 4));
+    m_measurement.text->setBrush(QColor(255, 255, 255, 220));
+    m_measurement.text->setPen(QPen(QColor(180, 180, 180)));
+    m_measurement.text->setSelectable(false);
+
+    const auto createTracer = [this, rect](QCPGraph *graph) {
+        auto *tracer = new QCPItemTracer(plot);
+        tracer->setClipToAxisRect(true);
+        tracer->setClipAxisRect(rect);
+        tracer->setGraph(graph);
+        tracer->setInterpolating(true);
+        tracer->setStyle(QCPItemTracer::tsCircle);
+        tracer->setSize(7);
+        tracer->setPen(QPen(graph->pen().color(), 2));
+        tracer->setBrush(QBrush(graph->pen().color()));
+        tracer->setSelectable(false);
+        return tracer;
+    };
+    const auto appendGraph = [this, rect, &createTracer](QCPGraph *graph) {
+        if (!graph || !graph->visible()
+            || graph->keyAxis()->axisRect() != rect
+            || graph->data()->isEmpty()) {
+            return;
+        }
+        MeasurementGraph item;
+        item.graph = graph;
+        item.first = createTracer(graph);
+        item.second = createTracer(graph);
+        m_measurement.graphs.append(item);
+    };
+
+    m_measurement.graphs.reserve(graphs.size() + 1);
+    for (QCPGraph *graph : qAsConst(graphs))
+        appendGraph(graph);
+    if (spectrumGraph)
+        appendGraph(spectrumGraph);
+
+    plot->setInteractions(QCP::Interaction(0));
+    m_measurement.enabled = true;
+    refreshMeasurement();
+    emit m_owner->measurementChanged(true);
+}
+
+void ChartController::Private::clearMeasurementItems()
+{
+    for (const MeasurementGraph &item : qAsConst(m_measurement.graphs)) {
+        if (item.first)
+            plot->removeItem(item.first);
+        if (item.second)
+            plot->removeItem(item.second);
+    }
+    m_measurement.graphs.clear();
+
+    for (QCPItemStraightLine *&line : m_measurement.lines) {
+        if (line)
+            plot->removeItem(line);
+        line = nullptr;
+    }
+    if (m_measurement.text)
+        plot->removeItem(m_measurement.text);
+    m_measurement.text = nullptr;
+    m_measurement.rect = nullptr;
+    m_measurement.draggingLine = -1;
+}
+
+void ChartController::Private::stopMeasurement()
+{
+    if (!m_measurement.enabled)
+        return;
+    m_measurement.enabled = false;
+    clearMeasurementItems();
+    plot->setInteractions(m_measurement.interactionsBefore);
+    m_measurement.interactionsBefore = QCP::Interaction(0);
+    plot->unsetCursor();
+    m_fullReplotPending = true;
+    plot->replot(QCustomPlot::rpQueuedReplot);
+    emit m_owner->measurementChanged(false);
+}
+
+void ChartController::Private::refreshMeasurement()
+{
+    if (!m_measurement.enabled || !m_measurement.text
+        || !m_measurement.lines[0] || !m_measurement.lines[1]) {
+        return;
+    }
+    const double x1 = m_measurement.lines[0]->point1->coords().x();
+    const double x2 = m_measurement.lines[1]->point1->coords().x();
+    const bool timeAxis =
+        type == View_Waveform || type == View_WaveformSpectrum
+        || type == View_QuadGrid;
+    const QString unit = timeAxis ? QStringLiteral("s")
+                                  : (type == View_Spectrum
+                                         ? QStringLiteral("Hz")
+                                         : QString());
+    const QString symbol = timeAxis ? QStringLiteral("t") : QStringLiteral("x");
+    QString text =
+        QStringLiteral("%1₁=%2 %3    %1₂=%4 %3    Δ%1=%5 %3")
+            .arg(symbol)
+            .arg(x1, 0, 'f', 4)
+            .arg(unit)
+            .arg(x2, 0, 'f', 4)
+            .arg(qAbs(x2 - x1), 0, 'f', 4);
+
+    for (const MeasurementGraph &item : qAsConst(m_measurement.graphs)) {
+        if (!item.first || !item.second)
+            continue;
+        item.first->setGraphKey(x1);
+        item.second->setGraphKey(x2);
+        item.first->updatePosition();
+        item.second->updatePosition();
+        const double y1 = item.first->position->coords().y();
+        const double y2 = item.second->position->coords().y();
+        text += QStringLiteral("\n%1  y₁=%2  y₂=%3  Δy=%4")
+                    .arg(item.graph->name().isEmpty()
+                             ? QStringLiteral("CH")
+                             : item.graph->name())
+                    .arg(y1, 0, 'f', 4)
+                    .arg(y2, 0, 'f', 4)
+                    .arg(qAbs(y2 - y1), 0, 'f', 4);
+    }
+    m_measurement.text->setText(text);
+    plot->replot(QCustomPlot::rpQueuedReplot);
 }
 
 void ChartController::Private::setViewVisible(bool visible)
@@ -606,6 +986,7 @@ void ChartController::Private::setXYChannels(const QList<int>& channels)
 
 void ChartController::Private::setXRange(double min, double max)
 {
+    m_viewRange = QPair<double,double>(min, max);
     if (type == View_QuadGrid) {
         for (QCPAxisRect *rect : qAsConst(quadRects)) {
             QCPAxis *axis = rect->axis(QCPAxis::atBottom);
@@ -720,13 +1101,50 @@ void ChartController::Private::setAutoFollow(bool enabled)
         const QCPRange r = plot->xAxis->range();
         m_viewRange = QPair<double,double>(r.lower, r.upper);   // 进手动前记住当前显示范围
     }
-    m_autoFollow = enabled;
+    if (m_autoFollow != enabled) {
+        m_autoFollow = enabled;
+        emit m_owner->autoFollowChanged(enabled);
+    }
+}
+
+void ChartController::Private::setAutoScaleY(bool enabled)
+{
+    if (m_autoScaleY == enabled)
+        return;
+    m_autoScaleY = enabled;
+    if (enabled)
+        rescaleAllY();
+    emit m_owner->autoScaleYChanged(enabled);
+}
+
+void ChartController::Private::resetAutoMode()
+{
+    if (m_measurement.enabled)
+        stopMeasurement();
+    setAutoFollow(true);
+    setAutoScaleY(true);
+    rescaleAllY();
+    m_fullReplotPending = true;
+    plot->replot(QCustomPlot::rpQueuedReplot);
+}
+
+void ChartController::Private::setMeasurementEnabled(bool enabled)
+{
+    if (enabled) {
+        if (!m_measurement.enabled)
+            startMeasurement(plot->axisRect());
+    } else {
+        stopMeasurement();
+    }
 }
 
 ViewType ChartController::Private::viewType() const                { return type; }
 QList<int> ChartController::Private::channels() const              { return m_channels; }
 bool ChartController::Private::absTime() const                     { return m_absTime; }
 bool ChartController::Private::autoFollow() const                  { return m_autoFollow; }
+bool ChartController::Private::autoScaleY() const                  { return m_autoScaleY; }
+bool ChartController::Private::measurementEnabled() const          { return m_measurement.enabled; }
+bool ChartController::Private::updatesPaused() const               { return m_measurement.enabled; }
 QPair<double,double> ChartController::Private::viewRange() const   { return m_viewRange; }
 
 void ChartController::Private::setInteraction(bool drag, bool zoom)
@@ -792,6 +1210,8 @@ void ChartController::clearData()                                    { pimpl->cl
 void ChartController::updateData(int channel, const QList<double>& x, const QList<double>& y) { pimpl->updateData(channel, x, y); }
 void ChartController::updateSpectrum(const QList<double>& freq, const QList<double>& mag)      { pimpl->updateSpectrum(freq, mag); }
 void ChartController::setXYData(const QList<double>& xValues, const QList<double>& yValues) { pimpl->setXYData(xValues, yValues); }
+void ChartController::beginDataBatch()                                { pimpl->beginDataBatch(); }
+void ChartController::endDataBatch()                                  { pimpl->endDataBatch(); }
 void ChartController::addChannel(int channel, const QString& name, const QColor& color)        { pimpl->addChannel(channel, name, color); }
 void ChartController::removeChannel(int channel)                     { pimpl->removeChannel(channel); }
 void ChartController::setChannelVisible(int channel, bool visible)   { pimpl->setChannelVisible(channel, visible); }
@@ -809,10 +1229,16 @@ ViewType ChartController::viewType() const                           { return pi
 QList<int> ChartController::channels() const                         { return pimpl->channels(); }
 bool ChartController::absTime() const                                { return pimpl->absTime(); }
 bool ChartController::autoFollow() const                             { return pimpl->autoFollow(); }
+bool ChartController::autoScaleY() const                             { return pimpl->autoScaleY(); }
+bool ChartController::measurementEnabled() const                     { return pimpl->measurementEnabled(); }
+bool ChartController::updatesPaused() const                          { return pimpl->updatesPaused(); }
 QPair<double,double> ChartController::viewRange() const              { return pimpl->viewRange(); }
 void ChartController::setViewRange(double min, double max)           { pimpl->setViewRange(min, max); }
 void ChartController::setAbsTime(bool enabled)                       { pimpl->setAbsTime(enabled); }
 void ChartController::setAutoFollow(bool enabled)                    { pimpl->setAutoFollow(enabled); }
+void ChartController::setAutoScaleY(bool enabled)                    { pimpl->setAutoScaleY(enabled); }
+void ChartController::resetAutoMode()                                { pimpl->resetAutoMode(); }
+void ChartController::setMeasurementEnabled(bool enabled)            { pimpl->setMeasurementEnabled(enabled); }
 void ChartController::setInteraction(bool drag, bool zoom)           { pimpl->setInteraction(drag, zoom); }
 void ChartController::setRangeDragAxes(bool x, bool y)               { pimpl->setRangeDragAxes(x, y); }
 void ChartController::setRangeZoomFactor(double xFactor, double yFactor) { pimpl->setRangeZoomFactor(xFactor, yFactor); }

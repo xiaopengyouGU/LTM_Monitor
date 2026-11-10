@@ -50,4 +50,5 @@ Content-Type: application/json
 }
 ```
 
-API 与图表消费同一批 `ChannelData`；详细协议见 `documents/API.md`。
+API 与图表消费同一批 `ChannelData`；Agent 操作与接口契约见
+[`documents/LTM-Agent.skills`](../../documents/LTM-Agent.skills)。

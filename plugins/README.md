@@ -16,6 +16,11 @@
 - `displayName()`：顶部“插件”菜单显示名称
 - `createWidget()`：重复调用返回同一个 `QWidget`
 - `releasePlugin()`：关闭窗口并释放该插件创建的线程和资源
+- 批量采样通过 `LtmPluginHostContext::publishChannelSamples` 保留源时间间隔
+- 需要向控制台输出日志时，通过 `LtmPluginHostContext::publishConsoleText`
+  发送文本，不直接依赖 ConsoleWidget
+- 需要接管控制台输入时注册 `setConsoleInputHandler`，停止时用
+  `clearConsoleInputHandler` 注销
 
 插件目录约定：
 
@@ -31,3 +36,6 @@ plugins/
 ```
 
 当前参考插件为 `image_display`，菜单名称“图片显示”。
+
+Agent 插件开发与完整联调流程见
+[LTM-Agent.skills](../documents/LTM-Agent.skills)。

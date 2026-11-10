@@ -934,6 +934,7 @@
      <string>帮助</string>
     </property>
     <addaction name="actUseIntro"/>
+    <addaction name="actAgentSkills"/>
    </widget>
    <widget class="QMenu" name="menuCanfd">
     <property name="title">
@@ -1021,6 +1022,21 @@
    </property>
    <property name="toolTip">
     <string>LTM_Monitor的使用说明</string>
+   </property>
+   <property name="menuRole">
+    <enum>QAction::MenuRole::NoRole</enum>
+   </property>
+  </action>
+  <action name="actAgentSkills">
+   <property name="icon">
+    <iconset resource="../../chart_dialog/img.qrc">
+     <normaloff>:/icon/images/icon.ico</normaloff>:/icon/images/icon.ico</iconset>
+   </property>
+   <property name="text">
+    <string>Agent Skills</string>
+   </property>
+   <property name="toolTip">
+    <string>查看 LTM-Monitor Agent 使用与二次开发说明</string>
    </property>
    <property name="menuRole">
     <enum>QAction::MenuRole::NoRole</enum>

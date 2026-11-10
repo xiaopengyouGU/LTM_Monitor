@@ -10,6 +10,8 @@ JLinkManager::Private::Private(JLinkManager *owner)
 {
     qRegisterMetaType<JLinkConfig>("JLinkConfig");
     qRegisterMetaType<JLinkProbeInfo>("JLinkProbeInfo");
+    qRegisterMetaType<JLinkRttSampleBatch>("JLinkRttSampleBatch");
+    qRegisterMetaType<JLinkRttStats>("JLinkRttStats");
 
     worker = new JLinkWorker;
     thread = new QThread(this);
@@ -17,10 +19,25 @@ JLinkManager::Private::Private(JLinkManager *owner)
 
     connect(this, &Private::probeRequested, worker, &JLinkWorker::probe);
     connect(this, &Private::flashRequested, worker, &JLinkWorker::flash);
+    connect(this, &Private::rttStartRequested, worker, &JLinkWorker::startRtt);
+    connect(this, &Private::rttStopRequested, worker, &JLinkWorker::stopRtt);
+    connect(this, &Private::rttWriteRequested, worker, &JLinkWorker::writeRtt);
     connect(worker, &JLinkWorker::probeFinished,
             this, &Private::do_probeFinished);
     connect(worker, &JLinkWorker::flashFinished,
             this, &Private::do_flashFinished);
+    connect(worker, &JLinkWorker::rttStarted,
+            this, &Private::do_rttStarted);
+    connect(worker, &JLinkWorker::rttStopped,
+            this, &Private::do_rttStopped);
+    connect(worker, &JLinkWorker::rttTextReceived,
+            owner, &JLinkManager::rttTextReceived, Qt::QueuedConnection);
+    connect(worker, &JLinkWorker::rttSamplesReady,
+            owner, &JLinkManager::rttSamplesReady, Qt::QueuedConnection);
+    connect(worker, &JLinkWorker::rttStatsChanged,
+            owner, &JLinkManager::rttStatsChanged, Qt::QueuedConnection);
+    connect(worker, &JLinkWorker::rttError,
+            owner, &JLinkManager::rttError, Qt::QueuedConnection);
 }
 
 JLinkManager::Private::~Private()
@@ -40,6 +57,7 @@ void JLinkManager::Private::start()
 void JLinkManager::Private::stop()
 {
     listening = false;
+    rttRunning = false;
     if (!thread || !thread->isRunning())
         return;
     QMetaObject::invokeMethod(worker, &JLinkWorker::stop,
@@ -53,6 +71,11 @@ bool JLinkManager::Private::isListening() const
     return listening;
 }
 
+bool JLinkManager::Private::isRttRunning() const
+{
+    return rttRunning.load();
+}
+
 void JLinkManager::Private::do_probeFinished(
     bool success, const JLinkProbeInfo &info,
     const QString &message, const QString &log)
@@ -64,6 +87,19 @@ void JLinkManager::Private::do_flashFinished(
     bool success, const QString &message, const QString &log)
 {
     emit owner->flashFinished(success, message, log);
+}
+
+void JLinkManager::Private::do_rttStarted(bool success,
+                                          const QString &message)
+{
+    rttRunning = success;
+    emit owner->rttStarted(success, message);
+}
+
+void JLinkManager::Private::do_rttStopped()
+{
+    rttRunning = false;
+    emit owner->rttStopped();
 }
 
 JLinkManager::JLinkManager(QObject *parent)
@@ -102,4 +138,30 @@ void JLinkManager::flash(const JLinkConfig &config, const QString &hexPath)
         return;
     }
     emit pimpl->flashRequested(config, hexPath);
+}
+
+void JLinkManager::startRtt(const JLinkConfig &config, int logBufferIndex,
+                            int waveBufferIndex, double samplePeriodMs,
+                            int firstChannel, int channelCount)
+{
+    if (!pimpl->isListening()) {
+        emit rttStarted(false, QStringLiteral("JLink 线程未启动"));
+        return;
+    }
+    emit pimpl->rttStartRequested(config, logBufferIndex, waveBufferIndex,
+                                  samplePeriodMs, firstChannel, channelCount);
+}
+
+void JLinkManager::stopRtt()
+{
+    if (pimpl->isListening())
+        emit pimpl->rttStopRequested();
+}
+
+bool JLinkManager::writeRtt(int bufferIndex, const QByteArray &data)
+{
+    if (!pimpl->isListening() || !pimpl->isRttRunning() || data.isEmpty())
+        return false;
+    emit pimpl->rttWriteRequested(bufferIndex, data);
+    return true;
 }

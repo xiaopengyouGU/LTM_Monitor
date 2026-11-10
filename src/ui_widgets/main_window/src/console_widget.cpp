@@ -292,3 +292,7 @@ void ConsoleWidget::on_btnSend_clicked()     { pimpl->onSend(); }
 void ConsoleWidget::on_btnClearRev_clicked() { pimpl->onClear(); }
 void ConsoleWidget::on_btnSaveCmd_clicked()  { pimpl->onSave(); }
 void ConsoleWidget::on_btnHelp_clicked()     { pimpl->onHelp(); }
+void ConsoleWidget::on_btnAgentSkills_clicked()
+{
+    emit agentSkillsRequested();
+}

@@ -106,8 +106,10 @@ void ChartManager::Private::setMode(ShowMode mode)
 {
     if (mode == m_mode)   return;
     m_mode = mode;
-    for (ChartController *ctrl : qAsConst(controllers))
+    for (ChartController *ctrl : qAsConst(controllers)) {
         ctrl->setAutoFollow(mode == Mode_Auto);
+        ctrl->setAutoScaleY(mode == Mode_Auto);
+    }
     m_forceRefresh = true;
     updateData();                        // 立即按新模式刷新
 }
@@ -115,6 +117,58 @@ void ChartManager::Private::setMode(ShowMode mode)
 ShowMode ChartManager::Private::getMode() const
 {
     return m_mode;
+}
+
+bool ChartManager::Private::autoFollow(int viewIndex) const
+{
+    return viewIndex >= 0 && viewIndex < controllers.size()
+        && controllers.at(viewIndex)->autoFollow();
+}
+
+void ChartManager::Private::setAutoFollow(int viewIndex, bool enabled)
+{
+    if (viewIndex < 0 || viewIndex >= controllers.size())
+        return;
+    controllers.at(viewIndex)->setAutoFollow(enabled);
+    m_forceRefresh = true;
+    updateData();
+}
+
+bool ChartManager::Private::autoScaleY(int viewIndex) const
+{
+    return viewIndex >= 0 && viewIndex < controllers.size()
+        && controllers.at(viewIndex)->autoScaleY();
+}
+
+void ChartManager::Private::setAutoScaleY(int viewIndex, bool enabled)
+{
+    if (viewIndex < 0 || viewIndex >= controllers.size())
+        return;
+    controllers.at(viewIndex)->setAutoScaleY(enabled);
+    m_forceRefresh = true;
+    updateData();
+}
+
+void ChartManager::Private::resetViewAutoMode(int viewIndex)
+{
+    if (viewIndex < 0 || viewIndex >= controllers.size())
+        return;
+    controllers.at(viewIndex)->resetAutoMode();
+    m_forceRefresh = true;
+    updateData();
+}
+
+bool ChartManager::Private::measurementEnabled(int viewIndex) const
+{
+    return viewIndex >= 0 && viewIndex < controllers.size()
+        && controllers.at(viewIndex)->measurementEnabled();
+}
+
+void ChartManager::Private::setMeasurementEnabled(int viewIndex, bool enabled)
+{
+    if (viewIndex < 0 || viewIndex >= controllers.size())
+        return;
+    controllers.at(viewIndex)->setMeasurementEnabled(enabled);
 }
 
 // ====== 数据写入（全部委托给模型） ======
@@ -147,6 +201,25 @@ int ChartManager::Private::createView(ViewType type)
     // 用户拖拽/缩放：controller 内部已维护范围并切手动模式，这里只触发强制重绘
     connect(ctrl, &ChartController::rangeChanged, this, [this](double, double) {
         m_forceRefresh = true;   // 用户拖拽/缩放：强制按新范围重绘
+        updateData();
+    });
+    connect(ctrl, &ChartController::autoFollowChanged,
+            this, [this, idx](bool enabled) {
+        emit m_manager->viewModeChanged(idx, enabled);
+        if (enabled) {
+            // 立即重新取最新窗口，保证 X 轴刻度马上与自动窗口对齐。
+            m_forceRefresh = true;
+            updateData();
+        }
+    });
+    connect(ctrl, &ChartController::autoScaleYChanged,
+            this, [this, idx](bool enabled) {
+        emit m_manager->viewAutoScaleYChanged(idx, enabled);
+    });
+    connect(ctrl, &ChartController::measurementChanged,
+            this, [this, idx](bool enabled) {
+        emit m_manager->viewMeasurementChanged(idx, enabled);
+        m_forceRefresh = true;
         updateData();
     });
 
@@ -253,6 +326,13 @@ void ChartManager::Private::setViewRange(int viewIndex, double startTime, double
     updateData();
 }
 
+QPair<double,double> ChartManager::Private::getViewRange(int viewIndex) const
+{
+    if (viewIndex < 0 || viewIndex >= controllers.size())
+        return {0.0, 0.0};
+    return controllers.at(viewIndex)->viewRange();
+}
+
 void ChartManager::Private::setWindowLen(double seconds)
 {
     if (seconds <= 0.0) return;
@@ -304,6 +384,7 @@ void ChartManager::Private::updateData()
     for (ChartController *ctrl : qAsConst(controllers))
         snaps.append(ViewSnapshot{ reinterpret_cast<quintptr>(ctrl), ctrl->viewType(),
                                    ctrl->channels(), ctrl->absTime(), ctrl->autoFollow(),
+                                   ctrl->autoScaleY(), ctrl->updatesPaused(),
                                    ctrl->viewRange() });
 
     // 1. 可见通道去重 + 频谱通道集合 + 需要平移时间轴的通道集合
@@ -311,6 +392,7 @@ void ChartManager::Private::updateData()
     QList<int> fftChannels;
     QSet<int> needShiftChannels;
     for (const ViewSnapshot &s : qAsConst(snaps)) {
+        if (s.paused)   continue;
         const bool isSpec = (s.type == View_Spectrum || s.type == View_WaveformSpectrum);
         const bool isTime = (s.type == View_Waveform || s.type == View_WaveformSpectrum || s.type == View_QuadGrid);
         for (int ch : s.channels) {
@@ -337,44 +419,48 @@ void ChartManager::Private::updateData()
 
     // 2. 窗口终点必须追到存储当前最新时间，否则永远只取到上次窗口，曲线不会滚动
     for (int ch : channels) {
-        ChannelData data = m_storage->getData(ch, 1);   // 取最新的一个点
-        const double t = (data.times.isEmpty()) ? 0 : data.times[0];
+        const double t = m_storage->latestTime(ch);
         if (t > m_latest)   m_latest = t;
     }
-    // 2. 全局窗口：优先手动视图范围，否则自动跟随最新
-    double start = -1.0, end = -1.0;            // <0 表示取全部
-    for (const ViewSnapshot &s : qAsConst(snaps)) {
-        // 只有时间型视图（波形/波形+频谱）的手动范围才是时间坐标；XY/频谱的显示坐标不能当全局窗口
-        if (!s.autoFollow && (s.type == View_Waveform || s.type == View_WaveformSpectrum)) {
-            start = s.range.first;
-            end   = s.range.second;
-            break;
-        }
+    // 2. 取数窗口与显示窗口分离：
+    //    自动视图固定使用自己的窗口长度，手动视图只扩大取数并集，
+    //    不能反过来改变自动视图的 X 轴刻度范围。
+    double autoStart = -1.0, autoEnd = -1.0;
+    if (m_latest > 0.0) {
+        autoStart = qMax(0.0, m_latest - m_windowLen);
+        autoEnd = m_latest;
     }
-    if (start < 0.0 || end < 0.0) {
-        if (m_latest > 0.0) {
-            start = m_latest - m_windowLen;
-            end   = m_latest;
+
+    double fetchStart = autoStart;
+    double fetchEnd = autoEnd;
+    for (const ViewSnapshot &s : qAsConst(snaps)) {
+        if (s.paused || s.autoFollow)
+            continue;
+        // XY/频谱的显示坐标不是时间坐标，不参与 ChannelData 取数窗口。
+        if (s.type == View_Waveform || s.type == View_WaveformSpectrum
+            || s.type == View_QuadGrid) {
+            if (fetchStart < 0.0 || s.range.first < fetchStart)
+                fetchStart = s.range.first;
+            if (fetchEnd < 0.0 || s.range.second > fetchEnd)
+                fetchEnd = s.range.second;
         }
-        // m_latest <= 0：首轮取全部数据引导，结果回填 m_latest
     }
 
     // 2.5 自动跟随视图：把显示窗口应用到 X 轴（相对视图显示坐标以最新为 0）
-    // 运行前 30s 窗口下限 start<0，内部时间戳从 0 起，下限钳到 0 即可
-    if (end > start && end > 0.0) {
-        const double x0 = qMax(start, 0.0);
+    if (autoEnd > autoStart && autoEnd > 0.0) {
         for (int i = 0; i < snaps.size(); ++i) {
             const ViewSnapshot &s = snaps[i];
-            if (!s.autoFollow)   continue;
+            if (!s.autoFollow || s.paused)   continue;
             // 频谱/XY 的 X 轴自行适配（频率/通道值），不套时间窗口
             if (s.type == View_Spectrum || s.type == View_XY)   continue;
-            if (s.absTime)            controllers[i]->setXRange(x0, end);
-            else                      controllers[i]->setXRange(-(end - x0), 0.0);
+            if (s.absTime)            controllers[i]->setXRange(autoStart, autoEnd);
+            else                      controllers[i]->setXRange(
+                                          -(autoEnd - autoStart), 0.0);
         }
     }
 
     // 3. 启动异步并行取数（线程池执行，主线程不被阻塞）
-    const double winStart = start, winEnd = end;
+    const double winStart = fetchStart, winEnd = fetchEnd;
     QFuture<ParallelResult> future = QtConcurrent::mapped(
         channels, [this, winStart, winEnd, fftChannels, needShiftChannels](int ch) -> ParallelResult {
             ParallelResult res;
@@ -439,6 +525,17 @@ void ChartManager::Private::broadcastResults(const QList<ParallelResult>& result
     // 批量更新期间禁用控件重绘，结束后统一启用并排队刷新一次（与 V0.2 同款，避免中间状态多次重绘）
     WidgetUpdatesGuard updatesGuard(controllers);
 
+    // 同一批通道先只写曲线；全部完成后每个视图再统一计算一次 Y 轴范围。
+    for (int vi = 0; vi < n; ++vi) {
+        const ViewSnapshot &s = snaps[vi];
+        if (s.paused || s.ctrl != reinterpret_cast<quintptr>(controllers[vi]))
+            continue;
+        if (s.type == View_Waveform || s.type == View_WaveformSpectrum
+            || s.type == View_QuadGrid) {
+            controllers[vi]->beginDataBatch();
+        }
+    }
+
     for (const ParallelResult &r : results) {
         const ChannelData &data = r.data;
         if (data.times.isEmpty())   continue;
@@ -451,6 +548,7 @@ void ChartManager::Private::broadcastResults(const QList<ParallelResult>& result
         for (int vi = 0; vi < n; ++vi) {
             const ViewSnapshot &s = snaps[vi];
             if (s.ctrl != reinterpret_cast<quintptr>(controllers[vi]))   continue;
+            if (s.paused)   continue;
             if (s.type == View_Spectrum || s.type == View_XY)   continue;   // 频谱/XY 单独批量投递
             if (!s.channels.contains(data.channel))   continue;
             ChartController *ctrl = controllers[vi];
@@ -465,6 +563,7 @@ void ChartManager::Private::broadcastResults(const QList<ParallelResult>& result
     // XY 视图：整批结果齐备后只提交一次，避免同一批内出现“新 X + 旧 Y”的半更新画面。
     for (int vi = 0; vi < n; ++vi) {
         const ViewSnapshot &s = snaps[vi];
+        if (s.paused)   continue;
         if (s.type != View_XY || s.channels.size() < 2)   continue;
 
         const ChannelData *xData = nullptr;
@@ -484,10 +583,16 @@ void ChartManager::Private::broadcastResults(const QList<ParallelResult>& result
         for (int vi = 0; vi < n; ++vi) {
             const ViewSnapshot &s = snaps[vi];
             if (s.ctrl != reinterpret_cast<quintptr>(controllers[vi]))       continue;
+            if (s.paused)   continue;
             if (s.type != View_Spectrum && s.type != View_WaveformSpectrum)  continue;
             if (!s.channels.contains(ch))   continue;
             controllers[vi]->updateSpectrum(r.spectrum->times, r.spectrum->values);
         }
+    }
+
+    for (int vi = 0; vi < n; ++vi) {
+        if (snaps[vi].ctrl == reinterpret_cast<quintptr>(controllers[vi]))
+            controllers[vi]->endDataBatch();
     }
 
     for (ChartController *ctrl : controllers)
@@ -689,6 +794,13 @@ void ChartManager::stop()                        { pimpl->stop(); }
 void ChartManager::setPeriod(int ms)             { pimpl->setPeriod(ms); }
 void ChartManager::setMode(ShowMode mode)        { pimpl->setMode(mode); }
 ShowMode ChartManager::getMode() const           { return pimpl->getMode(); }
+bool ChartManager::autoFollow(int viewIndex) const { return pimpl->autoFollow(viewIndex); }
+void ChartManager::setAutoFollow(int viewIndex, bool enabled) { pimpl->setAutoFollow(viewIndex, enabled); }
+bool ChartManager::autoScaleY(int viewIndex) const { return pimpl->autoScaleY(viewIndex); }
+void ChartManager::setAutoScaleY(int viewIndex, bool enabled) { pimpl->setAutoScaleY(viewIndex, enabled); }
+void ChartManager::resetViewAutoMode(int viewIndex) { pimpl->resetViewAutoMode(viewIndex); }
+bool ChartManager::measurementEnabled(int viewIndex) const { return pimpl->measurementEnabled(viewIndex); }
+void ChartManager::setMeasurementEnabled(int viewIndex, bool enabled) { pimpl->setMeasurementEnabled(viewIndex, enabled); }
 
 void ChartManager::addData(int channel, double value)                    { pimpl->addData(channel, value); }
 void ChartManager::addData(int channel, double time, double value)       { pimpl->addData(channel, time, value); }
@@ -707,6 +819,7 @@ void ChartManager::setChannelColor(int channel, const QColor& color)     { pimpl
 void ChartManager::setChannelVisible(int channel, bool visible)          { pimpl->setChannelVisible(channel, visible); }
 
 void ChartManager::setViewRange(int viewIndex, double startTime, double endTime) { pimpl->setViewRange(viewIndex, startTime, endTime); }
+QPair<double,double> ChartManager::getViewRange(int viewIndex) const { return pimpl->getViewRange(viewIndex); }
 void ChartManager::setWindowLen(double seconds)          { pimpl->setWindowLen(seconds); }
 void ChartManager::setAbsTime(int viewIndex, bool enabled)               { pimpl->setAbsTime(viewIndex, enabled); }
 void ChartManager::setBackColor(int viewIndex, int color)                { pimpl->setBackColor(viewIndex, color); }

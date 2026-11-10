@@ -17,6 +17,12 @@ int main(int argc, char *argv[])
         tempDir.filePath(QStringLiteral("config/chart_dialog.json"));
 
     ChartManager manager(4);
+    const ViewType viewTypes[] = {
+        View_Waveform, View_Spectrum, View_WaveformSpectrum,
+        View_XY, View_QuadGrid
+    };
+    for (ViewType type : viewTypes)
+        manager.createView(type);
     ChartDialog dialog;
     dialog.connectManager(&manager, 4);
 
@@ -38,6 +44,7 @@ int main(int argc, char *argv[])
     time->setCurrentIndex(1);
     color->setCurrentIndex(1);
     range->setCurrentIndex(4);
+    manager.setAutoScaleY(3, false);
 
     if (!dialog.saveConfig(configPath) || !QFileInfo::exists(configPath))
         return 3;
@@ -49,6 +56,7 @@ int main(int argc, char *argv[])
     time->setCurrentIndex(0);
     color->setCurrentIndex(0);
     range->setCurrentIndex(0);
+    manager.setAutoScaleY(3, true);
 
     int restoredView = -1;
     QObject::connect(&dialog, &ChartDialog::viewChanged, &app,
@@ -64,6 +72,8 @@ int main(int argc, char *argv[])
         || time->currentIndex() != 1
         || color->currentIndex() != 1
         || range->currentIndex() != 4
+        || manager.autoScaleY(3)
+        || !manager.autoScaleY(0)
         || restoredView != 3) {
         return 5;
     }

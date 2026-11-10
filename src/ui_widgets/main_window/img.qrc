@@ -2,4 +2,8 @@
     <qresource prefix="/icon">
         <file>images/icon.ico</file>
     </qresource>
+    <qresource prefix="/documents">
+        <file alias="LTM-Agent.skills">../../../documents/LTM-Agent.skills</file>
+        <file alias="ARCHITECTURE.md">../../../documents/ARCHITECTURE.md</file>
+    </qresource>
 </RCC>

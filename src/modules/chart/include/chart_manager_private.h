@@ -38,6 +38,8 @@ struct ViewSnapshot {
     QList<int>           channels;        // 视图绑定的通道
     bool                 absTime = false; // true=绝对时间
     bool                 autoFollow = true;
+    bool                 autoScaleY = true;
+    bool                 paused = false;
     QPair<double,double> range = {0.0, 0.0};  // 视图显示范围（手动模式时有效）
 };
 
@@ -55,6 +57,13 @@ public:
     void setPeriod(int ms);
     void setMode(ShowMode mode);            // 自动/手动模式切换
     ShowMode getMode() const;
+    bool autoFollow(int viewIndex) const;
+    void setAutoFollow(int viewIndex, bool enabled);
+    bool autoScaleY(int viewIndex) const;
+    void setAutoScaleY(int viewIndex, bool enabled);
+    void resetViewAutoMode(int viewIndex);
+    bool measurementEnabled(int viewIndex) const;
+    void setMeasurementEnabled(int viewIndex, bool enabled);
 
     // ====== 数据写入（委托模型） ======
     void addData(int channel, double value);
@@ -77,6 +86,7 @@ public:
 
     // ====== 坐标轴 ======
     void setViewRange(int viewIndex, double startTime, double endTime);
+    QPair<double,double> getViewRange(int viewIndex) const;
     void setWindowLen(double seconds);
     void setAbsTime(int viewIndex, bool enabled);
     void setBackColor(int viewIndex, int color);

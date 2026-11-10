@@ -27,8 +27,7 @@ signals:
 private slots:
     void do_serverStarted(bool success, const QString &message, quint16 port);
     void do_dataDropped(quint64 total);
-    void do_channelBatchReceived(int firstChannel,
-                                 const QList<double> &values);
+    void do_channelBatchReceived(int firstChannel, const QList<double> &values);
 
 private:
     ApiManager *owner = nullptr;

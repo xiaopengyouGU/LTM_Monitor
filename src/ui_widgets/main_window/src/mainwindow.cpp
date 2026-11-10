@@ -1,6 +1,7 @@
 #include "mainwindow.h"
 #include "ui_mainwindow.h"
 
+#include "agent_skills_dialog.h"
 #include "canfd_widget.h"
 #include "chart_workspace.h"
 #include "console_widget.h"
@@ -32,6 +33,8 @@
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QTimer>
+#include <functional>
+#include <utility>
 
 static void setLabelColor(QLabel *label, const QString &color);
 static quint32 parseCanfdBaud(const QString &text);
@@ -55,6 +58,9 @@ public:
     void importPlugin();
     void removePlugin(const QString &pluginId);
     void showChartPage(int viewIndex);
+    void updateChartModeControl();
+    void onModeComboChanged(int index);
+    void showAgentSkills();
     void logMessage(int level, const QString &message);
 
     void doExportFinished(bool success, const QString &message);
@@ -87,6 +93,7 @@ public:
     void onActImportDB();
     void onActOpenLog();
     void onActUseIntro();
+    void onActAgentSkills();
     void onActShowCanfd(bool checked);
     void onActUds(bool checked);
     void onActTerminalUtf8();
@@ -111,6 +118,7 @@ public:
     LogAnalysis *logAnalysis = nullptr;
     QMenu *pluginMenu = nullptr;
     PluginHost *pluginHost = nullptr;
+    AgentSkillsDialog *agentSkillsDialog = nullptr;
     QString pluginDirectory;
     UpdateChecker *updateChecker = nullptr;
 
@@ -153,6 +161,31 @@ void MainWindow::Private::build()
         [hub = dataHub](int firstChannel, const QList<double> &values) {
             if (hub)
                 hub->publishChannelBatch(firstChannel, values);
+        };
+    pluginContext.publishChannelSamples =
+        [hub = dataHub](const QString &sourceId, int firstChannel,
+                        int channelCount,
+                        const QList<double> &times,
+                        const QList<double> &values) {
+            if (hub)
+                hub->publishChannelSamples(
+                    sourceId, firstChannel, channelCount, times, values);
+        };
+    pluginContext.publishConsoleText =
+        [hub = dataHub](const QString &text) {
+            if (hub)
+                hub->publishConsoleText(text);
+        };
+    pluginContext.setConsoleInputHandler =
+        [hub = dataHub](const QString &sourceId,
+                        std::function<bool(const QByteArray &)> handler) {
+            if (hub)
+                hub->setConsoleInputHandler(sourceId, std::move(handler));
+        };
+    pluginContext.clearConsoleInputHandler =
+        [hub = dataHub](const QString &sourceId) {
+            if (hub)
+                hub->clearConsoleInputHandler(sourceId);
         };
     pluginHost->setHostContext(pluginContext);
     pluginMenu = new QMenu(QStringLiteral("插件"), main);
@@ -233,11 +266,26 @@ void MainWindow::Private::populatePluginMenu()
                 if (widget->parentWidget() != main) {
                     const QSize designedSize =
                         widget->size().expandedTo(widget->minimumSize());
-                    widget->setParent(main, widget->windowFlags() | Qt::Tool);
+                    Qt::WindowFlags flags = widget->windowFlags();
+                    if (widget->property(
+                            LTM_PLUGIN_MINIMIZABLE_PROPERTY).toBool()) {
+                        flags.setFlag(Qt::Tool, false);
+                        flags.setFlag(Qt::Window, true);
+                        flags.setFlag(Qt::WindowTitleHint, true);
+                        flags.setFlag(Qt::WindowSystemMenuHint, true);
+                        flags.setFlag(Qt::WindowMinimizeButtonHint, true);
+                        flags.setFlag(Qt::WindowCloseButtonHint, true);
+                    } else {
+                        flags |= Qt::Tool;
+                    }
+                    widget->setParent(main, flags);
                     widget->resize(designedSize);
                     widget->setWindowModality(Qt::NonModal);
                 }
-                widget->show();
+                if (widget->isMinimized())
+                    widget->showNormal();
+                else
+                    widget->show();
                 widget->raise();
                 widget->activateWindow();
             });
@@ -406,6 +454,8 @@ void MainWindow::Private::buildSerial()
         consoleWidget->setStatusBar(status);
         connect(consoleWidget, &ConsoleWidget::sendRequested,
                 serialWidget, &SerialWidget::sendText);
+        connect(consoleWidget, &ConsoleWidget::agentSkillsRequested,
+                main, [this]() { showAgentSkills(); });
         connect(serialWidget, &SerialWidget::iapUpgradeRequested,
                 main, [this]() { doIapUpgrade(); });
 
@@ -524,6 +574,11 @@ void MainWindow::Private::connectDataHub()
     if (chartWorkspace) {
         connect(chartWorkspace, &IChartWorkspace::viewChanged,
                 main, [this](int index) { showChartPage(index); });
+        connect(chartWorkspace, &IChartWorkspace::viewModeChanged,
+                main, [this](int index, bool) {
+            if (chartWorkspace && index == chartWorkspace->currentView())
+                updateChartModeControl();
+        });
         connect(chartWorkspace, &IChartWorkspace::exportFinished,
                 main, [this](bool ok, const QString &message) {
                     doExportFinished(ok, message);
@@ -533,6 +588,11 @@ void MainWindow::Private::connectDataHub()
     if (udsWidget)
         connect(udsWidget, &UdsWidget::upgradeActiveChanged,
                 dataHub, &DataHub::setUpgradeMode);
+
+    if (consoleWidget) {
+        connect(dataHub, &DataHub::consoleTextReady,
+                consoleWidget, &ConsoleWidget::appendText);
+    }
 }
 
 void MainWindow::Private::logMessage(int level, const QString &message)
@@ -548,6 +608,37 @@ void MainWindow::Private::showChartPage(int viewIndex)
     if (!chartWorkspace) return;
     chartWorkspace->setCurrentView(viewIndex);
     ui->stackedWidget->setCurrentWidget(chartWorkspace->widget());
+    updateChartModeControl();
+}
+
+void MainWindow::Private::updateChartModeControl()
+{
+    if (!chartWorkspace)
+        return;
+    const bool autoMode = chartWorkspace->currentViewAutoFollow();
+    const QSignalBlocker blocker(ui->comboMode);
+    ui->comboMode->setCurrentIndex(autoMode ? 0 : 1);
+}
+
+void MainWindow::Private::onModeComboChanged(int index)
+{
+    if (!chartWorkspace || index < 0)
+        return;
+    chartWorkspace->setCurrentViewAutoFollow(index == 0);
+    if (status) {
+        status->setInfo(index == 0 ? QStringLiteral("图表切换为自动模式")
+                                   : QStringLiteral("图表切换为手动模式"));
+    }
+}
+
+void MainWindow::Private::showAgentSkills()
+{
+    if (!agentSkillsDialog)
+        agentSkillsDialog = new AgentSkillsDialog(main);
+
+    agentSkillsDialog->show();
+    agentSkillsDialog->raise();
+    agentSkillsDialog->activateWindow();
 }
 
 void MainWindow::Private::doExportFinished(bool success, const QString &message)
@@ -789,8 +880,9 @@ void MainWindow::Private::onBtnChartShow()
 
 void MainWindow::Private::onBtnMode()
 {
+    ui->comboMode->setFocus();
     if (status)
-        status->setInfo("新版图表支持内置拖拽/缩放，无需切换模式");
+        status->setInfo(QStringLiteral("请使用右侧模式下拉框切换"));
 }
 
 void MainWindow::Private::onBtnReset()
@@ -825,6 +917,11 @@ void MainWindow::Private::onActOpenLog()
 void MainWindow::Private::onActUseIntro()
 {
     if (consoleWidget) consoleWidget->showHelp();
+}
+
+void MainWindow::Private::onActAgentSkills()
+{
+    showAgentSkills();
 }
 
 void MainWindow::Private::onActShowCanfd(bool checked)
@@ -952,6 +1049,10 @@ void MainWindow::on_btnCanfd_clicked()      { pimpl->onBtnCanfd(); }
 void MainWindow::on_btnNet_clicked()        { pimpl->onBtnNet(); }
 void MainWindow::on_btnDataExport_clicked() { pimpl->onBtnDataExport(); }
 void MainWindow::on_btnChartShow_clicked()  { pimpl->onBtnChartShow(); }
+void MainWindow::on_comboMode_currentIndexChanged(int index)
+{
+    pimpl->onModeComboChanged(index);
+}
 void MainWindow::on_btnStart_clicked()      { pimpl->onBtnStart(); }
 void MainWindow::on_btnMode_clicked()       { pimpl->onBtnMode(); }
 void MainWindow::on_btnReset_clicked()      { pimpl->onBtnReset(); }
@@ -961,6 +1062,7 @@ void MainWindow::on_btnClearShow_clicked()  { pimpl->onBtnClearShow(); }
 void MainWindow::on_actImportDB_triggered() { pimpl->onActImportDB(); }
 void MainWindow::on_actOpenLog_triggered()  { pimpl->onActOpenLog(); }
 void MainWindow::on_actUseIntro_triggered() { pimpl->onActUseIntro(); }
+void MainWindow::on_actAgentSkills_triggered() { pimpl->onActAgentSkills(); }
 void MainWindow::on_actShowCanfd_triggered(bool checked) { pimpl->onActShowCanfd(checked); }
 void MainWindow::on_actUDS_triggered(bool checked)       { pimpl->onActUds(checked); }
 void MainWindow::on_actTerminalUtf8_triggered()          { pimpl->onActTerminalUtf8(); }

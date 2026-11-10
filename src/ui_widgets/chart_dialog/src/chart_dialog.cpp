@@ -200,7 +200,7 @@ bool ChartDialog::Private::saveConfig(const QString &filePath, QString *error) c
     }
 
     QJsonObject root;
-    root.insert(QStringLiteral("schemaVersion"), 1);
+    root.insert(QStringLiteral("schemaVersion"), 2);
     root.insert(QStringLiteral("viewType"), ui->comboView->currentIndex());
     root.insert(QStringLiteral("timeMode"), ui->comboTime->currentIndex());
     root.insert(QStringLiteral("background"), ui->comboColor->currentIndex());
@@ -218,6 +218,15 @@ bool ChartDialog::Private::saveConfig(const QString &filePath, QString *error) c
         channels.append(item);
     }
     root.insert(QStringLiteral("channels"), channels);
+    QJsonArray viewSettings;
+    for (int view = 0; view < ui->comboView->count(); ++view) {
+        QJsonObject item;
+        item.insert(QStringLiteral("index"), view);
+        item.insert(QStringLiteral("autoScaleY"),
+                    m_manager->autoScaleY(view));
+        viewSettings.append(item);
+    }
+    root.insert(QStringLiteral("viewSettings"), viewSettings);
 
     const QFileInfo info(filePath);
     if (!QDir().mkpath(info.absolutePath())) {
@@ -304,6 +313,16 @@ bool ChartDialog::Private::loadConfig(const QString &filePath, QString *error)
         if (channelObject.contains(QStringLiteral("visible"))) {
             ui->channelList->setChannelVisible(
                 channel, channelObject.value(QStringLiteral("visible")).toBool());
+        }
+    }
+
+    for (const QJsonValue &value :
+         root.value(QStringLiteral("viewSettings")).toArray()) {
+        const QJsonObject item = value.toObject();
+        const int view = item.value(QStringLiteral("index")).toInt(-1);
+        if (view >= 0 && view < ui->comboView->count()) {
+            m_manager->setAutoScaleY(
+                view, item.value(QStringLiteral("autoScaleY")).toBool(true));
         }
     }
 

@@ -35,6 +35,8 @@ public:
     void updateData(int channel, const QList<double>& x, const QList<double>& y);
     void updateSpectrum(const QList<double>& freq, const QList<double>& mag);
     void setXYData(const QList<double>& xValues, const QList<double>& yValues);
+    void beginDataBatch();                                  // 暂停逐通道 Y 自适应
+    void endDataBatch();                                    // 整批写完后统一自适应一次
 
     // ====== 通道管理 ======
     void addChannel(int channel, const QString& name = QString(), const QColor& color = Qt::red);
@@ -60,10 +62,16 @@ public:
     QList<int> channels() const;                            // 视图绑定的通道列表
     bool absTime() const;                                   // true=绝对时间，false=相对时间
     bool autoFollow() const;                                // true=自动跟随最新数据
+    bool autoScaleY() const;                                // true=Y轴按当前窗口自动缩放
+    bool measurementEnabled() const;                        // true=测量游标已启用
+    bool updatesPaused() const;                             // true=视图暂停刷新（数据采集不停）
     QPair<double,double> viewRange() const;                 // 视图显示范围（手动模式时有效）
     void setViewRange(double min, double max);              // 程序化设范围（内部切手动模式）
     void setAbsTime(bool enabled);                          // true=绝对时间，false=相对时间
     void setAutoFollow(bool enabled);                       // true=自动跟随，false=手动（记住当前范围）
+    void setAutoScaleY(bool enabled);                       // 独立控制 Y 轴自动缩放
+    void resetAutoMode();                                   // 双击恢复 X/Y 自动模式
+    void setMeasurementEnabled(bool enabled);               // 开关双游标测量与视图暂停
 
     // ====== 交互 ======
     void setInteraction(bool drag, bool zoom);
@@ -77,6 +85,9 @@ public:
 signals:
     void rangeChanged(double min, double max);          // X 轴范围变化（通知 ChartManager）
     void mouseMove(double x, double y);                 // 鼠标移动坐标（高频，调用方自行节流）
+    void autoFollowChanged(bool enabled);               // 用户拖拽/双击改变 X 跟随模式
+    void autoScaleYChanged(bool enabled);               // Y 自动缩放开关变化
+    void measurementChanged(bool enabled);              // 测量暂停状态变化
 
 private:
     class Private;

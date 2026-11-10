@@ -7,9 +7,11 @@
 
 #include <cstring>
 #include <QDateTime>
+#include <QHash>
 #include <QThread>
 #include <QTimer>
 #include <chrono>
+#include <cmath>
 #include <utility>
 
 using namespace std::chrono;
@@ -159,6 +161,15 @@ public:
     static constexpr qint64 CANFD_STALE_US = 1000000;       // 积压帧阈值：与最新帧时间戳差 >1s 视为历史积压
     static constexpr double SERIAL_MIN_DELTA_MS = 2.5;
     static constexpr double NETWORK_MIN_DELTA_MS = 1.0;
+    static constexpr double EXTERNAL_STREAM_GAP_SEC = 1.0;
+
+    struct ExternalTimeline
+    {
+        bool initialized = false;
+        double inputLastSec = -1.0;
+        double outputLastSec = -1.0;
+        double offsetSec = 0.0;
+    };
 
     void clearCanfd();
     void setUpgradeMode(bool on);                              // 仅 data_thread 访问（槽运行在工作线程）
@@ -230,6 +241,7 @@ public:
     double              m_netFrameLastMs = -1.0;   // 网口上一帧真实到达时刻（ms）
     double              m_serialTsLast = 0.0;      // 串口实际值节流时间戳
     double              m_channelActualTsLast = 0.0; // 图表通道实际值统一节流时间戳
+    QHash<QString, ExternalTimeline> m_externalTimelines;
 };
 
 // ============================================================
@@ -379,6 +391,71 @@ void DHubWorker::publishChannelBatch(int firstChannel,
     });
 }
 
+void DHubWorker::publishChannelSamples(
+    const QString &sourceId, int firstChannel, int channelCount,
+    const QList<double> &times, const QList<double> &values)
+{
+    runInHubThread(
+        this, [this, sourceId, firstChannel, channelCount, times, values]() {
+        if (sourceId.isEmpty() || times.isEmpty() || channelCount <= 0
+            || firstChannel < 0
+            || firstChannel + channelCount > Private::CURVES_SIZE
+            || values.size() != times.size() * channelCount) {
+            return;
+        }
+
+        const double *timeData = times.constData();
+        const double *valueData = values.constData();
+        for (int i = 0; i < times.size(); ++i) {
+            if (!std::isfinite(timeData[i])
+                || (i > 0 && timeData[i] <= timeData[i - 1])) {
+                return;
+            }
+        }
+
+        const double nowMs = steadyMs();
+        const double nowSec = (nowMs - pimpl->m_timeBaseMs) / 1000.0;
+        Private::ExternalTimeline &timeline =
+            pimpl->m_externalTimelines[sourceId];
+        const bool restart =
+            !timeline.initialized
+            || times.first() <= timeline.inputLastSec
+            || nowSec - (times.last() + timeline.offsetSec)
+                   > Private::EXTERNAL_STREAM_GAP_SEC;
+        if (restart)
+            timeline.offsetSec = nowSec - times.last();
+
+        double firstOutput = times.first() + timeline.offsetSec;
+        if (timeline.outputLastSec >= 0.0
+            && firstOutput <= timeline.outputLastSec) {
+            timeline.offsetSec +=
+                timeline.outputLastSec - firstOutput + 1e-6;
+        }
+
+        for (int sample = 0; sample < times.size(); ++sample) {
+            const double time =
+                timeData[sample] + timeline.offsetSec;
+            for (int index = 0; index < channelCount; ++index) {
+                pimpl->appendChannelSample(firstChannel + index, time,
+                                           valueData[sample * channelCount
+                                                     + index]);
+            }
+        }
+
+        timeline.initialized = true;
+        timeline.inputLastSec = times.last();
+        timeline.outputLastSec = times.last() + timeline.offsetSec;
+        pimpl->maybeFlushChannelBatch(nowMs);
+        pimpl->notifyUiValues(nowMs);
+    });
+}
+
+void DHubWorker::publishConsoleText(const QString &text)
+{
+    if (!text.isEmpty())
+        emit consoleTextReady(text);
+}
+
 void DHubWorker::setSerialProtocol(int type)
 {
     runInHubThread(this, [this, type]() { pimpl->setSerialProtocol(type); });
@@ -491,16 +568,14 @@ void DHubWorker::sendCanfdBatch(const DHubCanfdFrame &frame, int count,
 {
     runInHubThread(this, [=]() {
         if (pimpl->m_canfd)
-            pimpl->m_canfd->sendBatch(
-                toNativeFrame(frame), count, intervalMs, idIncrease);
+            pimpl->m_canfd->sendBatch(toNativeFrame(frame), count, intervalMs, idIncrease);
     });
 }
 
 void DHubWorker::stopCanfdSend()
 {
     runInHubThread(this, [this]() {
-        if (pimpl->m_canfd)
-            pimpl->m_canfd->stopSend();
+        if (pimpl->m_canfd) pimpl->m_canfd->stopSend();
     });
 }
 
@@ -689,8 +764,7 @@ void DHubWorker::Private::sendLtm(uint8_t type, const QByteArray &data)
     /* 路由：串口在线优先，其次 CAN-FD 0x100，最后网口 */
     if (m_serialOnline && m_serial) {
         const QByteArray frame = m_serialProtocol == Prot_LTM
-                                     ? ltmSerial.package(type, data)
-                                     : data;
+                                     ? ltmSerial.package(type, data) : data;
         m_serial->send(frame);
         return;
     }
@@ -722,8 +796,7 @@ void DHubWorker::Private::startPeriodSendLtm(uint8_t type, const QByteArray &dat
     m_periodLtmTimer->stop();
     m_periodLtmType = type;
     m_periodLtmData = data;
-    if (intervalMs <= 0)
-        return;                                     // 非法间隔，仅停止
+    if (intervalMs <= 0)    return;                 // 非法间隔，仅停止
     m_periodLtmTimer->start(intervalMs);
 }
 

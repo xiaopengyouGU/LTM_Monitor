@@ -9,6 +9,7 @@ set(CMAKE_AUTORCC ON)                   #编译资源文件，显示图标
 # 显式列出源文件，这是开发规范
 set(SOURCES
     src/mainwindow.cpp 
+    src/agent_skills_dialog.cpp
     src/pid_widget.cpp
     src/serial_widget.cpp
     src/console_widget.cpp
@@ -21,6 +22,7 @@ set(HEADERS
     include/serial_widget.h
     include/console_widget.h
     include/update_checker.h
+    src/agent_skills_dialog.h
 )
 
 set(UI_FILES  

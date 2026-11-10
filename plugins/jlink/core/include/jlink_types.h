@@ -2,6 +2,7 @@
 #define JLINK_TYPES_H
 
 #include <QMetaType>
+#include <QList>
 #include <QString>
 
 #if defined(JLINK_CORE_STATIC)
@@ -29,6 +30,22 @@ struct JLinkProbeInfo
     quint32 idcode = 0;
 };
 
+struct JLinkRttSampleBatch
+{
+    QString sourceId;
+    int firstChannel = 0;
+    int channelCount = 0;
+    QList<double> times;
+    QList<double> values;             // 行优先：sample * channelCount + channel
+};
+
+struct JLinkRttStats
+{
+    quint64 textBytes = 0;
+    quint64 waveBytes = 0;
+    quint64 frames = 0;
+};
+
 inline QString formatJLinkIdCode(quint32 idcode)
 {
     return QString::number(idcode, 16)
@@ -38,5 +55,7 @@ inline QString formatJLinkIdCode(quint32 idcode)
 
 Q_DECLARE_METATYPE(JLinkConfig)
 Q_DECLARE_METATYPE(JLinkProbeInfo)
+Q_DECLARE_METATYPE(JLinkRttSampleBatch)
+Q_DECLARE_METATYPE(JLinkRttStats)
 
 #endif // JLINK_TYPES_H

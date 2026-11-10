@@ -55,6 +55,13 @@ public:
     // ====== 显示模式 ======
     void setMode(ShowMode mode);            // Mode_Auto=自动跟随最新，Mode_Hand=手动保持当前范围
     ShowMode getMode() const;
+    bool autoFollow(int viewIndex) const;
+    void setAutoFollow(int viewIndex, bool enabled);
+    bool autoScaleY(int viewIndex) const;
+    void setAutoScaleY(int viewIndex, bool enabled);
+    void resetViewAutoMode(int viewIndex);
+    bool measurementEnabled(int viewIndex) const;
+    void setMeasurementEnabled(int viewIndex, bool enabled);
 
     // ====== 数据写入，时间戳必须单调递增 ======
     void addData(int channel, double value);                    // 自动打时间戳（实时采集）
@@ -77,7 +84,8 @@ public:
 
     // ====== 坐标轴 ======
     void setViewRange(int viewIndex, double startTime, double endTime); // 设置X轴范围
-    void setWindowLen(double seconds);                  // 自动跟随显示窗口长度（秒）
+    QPair<double,double> getViewRange(int viewIndex) const;     // 当前X轴范围
+    void setWindowLen(double seconds);                          // 自动跟随显示窗口长度（秒）
     void setAbsTime(int viewIndex, bool enabled);               // true=绝对时间，false=相对时间
     void setBackColor(int viewIndex, int color);                // 0=白，1=黑
 
@@ -93,6 +101,9 @@ public:
     void stopShow();    // 停止显示：所有通道不可见（数据保留）
 
 signals:
+    void viewModeChanged(int viewIndex, bool autoFollow);
+    void viewAutoScaleYChanged(int viewIndex, bool enabled);
+    void viewMeasurementChanged(int viewIndex, bool enabled);
     void exportFinished(bool success, const QString& message);
     void importFinished(bool success, const QString& message);
 private:

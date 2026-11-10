@@ -24,6 +24,8 @@ public:
     virtual QWidget *widget() const = 0;
     virtual int currentView() const = 0;
     virtual void setCurrentView(int viewIndex) = 0;
+    virtual bool currentViewAutoFollow() const = 0;
+    virtual void setCurrentViewAutoFollow(bool enabled) = 0;
     virtual void showController() = 0;
     virtual void exportData(const QString &fileName, double durationSeconds) = 0;
     virtual void clearShow() = 0;
@@ -31,6 +33,7 @@ public:
 
 signals:
     void viewChanged(int viewIndex);
+    void viewModeChanged(int viewIndex, bool autoFollow);
     void exportFinished(bool success, const QString &message);
 };
 

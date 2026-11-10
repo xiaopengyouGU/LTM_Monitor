@@ -29,6 +29,7 @@ private slots:
     void on_btnNet_clicked();                       // 打开 网口
     void on_btnDataExport_clicked();                // CSV数据格式导出
     void on_btnChartShow_clicked();                 // 打开图表控制器
+    void on_comboMode_currentIndexChanged(int index);
 
     void on_btnStart_clicked();                     // 下位机启停按钮
     void on_btnMode_clicked();                      // 显示模式切换
@@ -40,6 +41,7 @@ private slots:
     void on_actImportDB_triggered();                // 打开数据库
     void on_actOpenLog_triggered();                 // 打开日志分析器
     void on_actUseIntro_triggered();                // 使用说明
+    void on_actAgentSkills_triggered();             // Agent Skills
     void on_actShowCanfd_triggered(bool checked);   // 切换到 CAN-FD 窗口
     void on_actUDS_triggered(bool checked);         // 切换到 UDS 升级窗口
     void on_actTerminalUtf8_triggered();            // 控制台编码：UTF-8

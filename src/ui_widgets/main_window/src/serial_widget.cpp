@@ -61,8 +61,8 @@ void SerialWidget::Private::setInfo(const QString &msg)
 void SerialWidget::Private::sendText(const QByteArray &data)
 {
     if (!m_hub) return;
-    m_hub->sendText(data);                              // 服务内部根据协议模式完成路由
-    if (ui->chkSendPeriod->isChecked())
+    const bool handledByPlugin = m_hub->sendConsoleInput(data);
+    if (!handledByPlugin && ui->chkSendPeriod->isChecked())
         m_hub->startPeriodSendText(data, ui->spinSendPeriod->value());
 }
 

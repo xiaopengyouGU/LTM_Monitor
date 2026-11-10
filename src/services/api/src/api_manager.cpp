@@ -3,8 +3,7 @@
 
 #include <QMetaObject>
 
-ApiManager::Private::Private(ApiManager *owner, const ApiConfig &config)
-    : owner(owner), config(config)
+ApiManager::Private::Private(ApiManager *owner, const ApiConfig &config) : owner(owner), config(config)
 {
     worker = new ApiWorker;
     thread = new QThread(this);
@@ -14,8 +13,7 @@ ApiManager::Private::Private(ApiManager *owner, const ApiConfig &config)
     connect(this, &Private::channelBatch, worker, &ApiWorker::appendChannelData);
     connect(worker, &ApiWorker::serverStarted, this, &Private::do_serverStarted);
     connect(worker, &ApiWorker::dataDropped,   this, &Private::do_dataDropped);
-    connect(worker, &ApiWorker::channelBatchReceived,
-            this, &Private::do_channelBatchReceived);
+    connect(worker, &ApiWorker::channelBatchReceived, this, &Private::do_channelBatchReceived);
 }
 
 ApiManager::Private::~Private()
@@ -26,8 +24,7 @@ ApiManager::Private::~Private()
 
 void ApiManager::Private::start()
 {
-    if (thread->isRunning())
-        return;
+    if (thread->isRunning())    return;
     thread->start();
     emit startWorker(config);
 }
@@ -62,8 +59,7 @@ void ApiManager::Private::do_dataDropped(quint64 total)
     emit owner->dataDropped(total);
 }
 
-void ApiManager::Private::do_channelBatchReceived(
-    int firstChannel, const QList<double> &values)
+void ApiManager::Private::do_channelBatchReceived(int firstChannel, const QList<double> &values)
 {
     emit owner->channelBatchReceived(firstChannel, values);
 }
@@ -76,14 +72,9 @@ ApiManager::ApiManager(const ApiConfig &config, QObject *parent)
     qRegisterMetaType<QList<double>>("QList<double>");
 }
 
-ApiManager::~ApiManager()
-{
-    delete pimpl;
-}
-
+ApiManager::~ApiManager()                                 { delete pimpl; }
 void ApiManager::start()                                  { pimpl->start(); }
 void ApiManager::stop()                                   { pimpl->stop(); }
 bool ApiManager::isRunning() const                        { return pimpl->isRunning(); }
 quint16 ApiManager::listenPort() const                    { return pimpl->listenPort(); }
-void ApiManager::appendChannelData(const QList<ChannelData> &data)
-{ pimpl->appendChannelData(data); }
+void ApiManager::appendChannelData(const QList<ChannelData> &data)  { pimpl->appendChannelData(data); }

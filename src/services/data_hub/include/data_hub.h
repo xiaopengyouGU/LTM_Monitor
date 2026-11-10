@@ -2,8 +2,11 @@
 #define DATA_HUB_H
 
 #include <QObject>
+#include <functional>
 
 #include "data_hub_types.h"
+
+using DHubConsoleInputHandler = std::function<bool(const QByteArray &)>;
 
 // 应用唯一的数据服务边界：设备控制、数据分发与内部线程均封装于此。
 class DATA_HUB_EXPORT DataHub : public QObject
@@ -40,6 +43,16 @@ public slots:
     void setSerialProtocol(int protocol);
     void setUpgradeMode(bool active);
     void publishChannelBatch(int firstChannel, const QList<double> &values);
+    void publishChannelSamples(const QString &sourceId,
+                               int firstChannel,
+                               int channelCount,
+                               const QList<double> &times,
+                               const QList<double> &values);
+    void publishConsoleText(const QString &text);
+    void setConsoleInputHandler(const QString &sourceId,
+                                DHubConsoleInputHandler handler);
+    void clearConsoleInputHandler(const QString &sourceId);
+    bool sendConsoleInput(const QByteArray &data);
 
 signals:
     void serialOpened(bool success, const QString &message);
@@ -61,6 +74,7 @@ signals:
     void canfdRowsReceived(const QList<DHubCanfdFrameRow> &rows);
     void canfdRowsSent(const QList<DHubCanfdFrameRow> &rows);
     void channelDataReady(const QList<ChannelData> &data);
+    void consoleTextReady(const QString &text);
     void channelActualChanged(const QList<double> &values);
     void pidActualChanged();
     void pidValuesChanged(const QList<double> &values);

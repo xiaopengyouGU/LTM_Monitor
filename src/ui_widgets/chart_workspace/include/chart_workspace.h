@@ -21,6 +21,8 @@ public:
     QWidget *widget() const override;
     int currentView() const override;
     void setCurrentView(int viewIndex) override;
+    bool currentViewAutoFollow() const override;
+    void setCurrentViewAutoFollow(bool enabled) override;
     void showController() override;
     void exportData(const QString &fileName, double durationSeconds) override;
     void clearShow() override;
