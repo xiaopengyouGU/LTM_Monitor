@@ -1,6 +1,6 @@
 # LTM_Monitor 架构说明
 
-本文描述 V0.5.0 的分层、依赖方向、对象所有权、线程边界和核心数据流。
+本文描述 V0.5.1 的分层、依赖方向、对象所有权、线程边界和核心数据流。
 
 ## 1. 设计目标
 
@@ -259,7 +259,7 @@ Agent 的完整操作与接口契约见 [LTM-Agent.skills](LTM-Agent.skills)。
 
 `ChartWorkspace` 位于 UI 层，负责：
 
-- 创建 ChartManager 和图表视图
+- 创建唯一 `ChartManager` 和五种图表视图
 - 管理 ChartDialog
 - 持久化图表功能、通道名和通道可见性
 - 接收 DataHub 的批量 ChannelData
@@ -267,6 +267,23 @@ Agent 的完整操作与接口契约见 [LTM-Agent.skills](LTM-Agent.skills)。
 
 MainWindow 只通过 `IChartWorkspace` 操作图表表现层，不直接接触
 ChartManager 或 QCustomPlot。
+
+图表模块采用“一个 Manager + 多个 Controller”的结构：
+
+- `ChartManager` 负责视图集合、数据取数、异步降采样、FFT、导入导出和统一广播。
+- `ChartController` 负责单个视图的 QCustomPlot 状态、通道曲线、X/Y 轴模式和测量交互。
+- `View_QuadGrid` 仍是一个 Controller 和一个视图，内部使用四个 `QCPAxisRect` 子图。
+- X 轴自动跟随和 Y 轴自动缩放按视图独立保存；手动视图只扩大共享取数并集，不改变自动视图的显示范围。
+- 右键菜单提供 Y 轴自动缩放和双测量杆；测量期间只暂停当前视图的数据投递，采集与 API 不中断。
+- 双击恢复当前视图的 X/Y 自动模式。
+
+高频刷新路径遵循以下约束：
+
+- QCustomPlot 只在 UI 线程访问，跨通道取数、M4/LTTB 降采样和 FFT 在线程池执行。
+- 同一批通道先完成全部 `setData()`，再对每个视图统一执行一次 Y 轴自适应。
+- `DataStorage::latestTime()` 直接读取环形索引，不复制 `ChannelData`。
+- 轴范围或外观变化使用完整重绘，稳定帧只重绘缓冲曲线层。
+- 测量暂停视图跳过取数和结果广播，但通道存储、图表历史和其他消费者继续运行。
 
 ## 10. UI 职责
 
@@ -338,4 +355,4 @@ CMake/CTest 会注入 Qt DLL、Qt 插件和 MinGW 运行环境。核心测试覆
 src/ui_widgets/status_bar/include/status_bar.h
 ```
 
-当前版本为 `0.5.0`。状态栏、在线更新和安装包必须使用同一版本号。
+当前版本为 `0.5.1`。状态栏、在线更新和安装包必须使用同一版本号。

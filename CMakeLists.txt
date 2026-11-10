@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.19)
-project(LTM_Project VERSION 0.5.0 LANGUAGES CXX)
+project(LTM_Project VERSION 0.5.1 LANGUAGES CXX)
 
 #使用Qt自带的gcc编译器，否则可能出现版本不一致导致的奇怪问题：
 #如：Debug模式下，程序不运行，但是Release模式下程序正常运行

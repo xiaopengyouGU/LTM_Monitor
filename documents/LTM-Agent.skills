@@ -21,7 +21,7 @@ Agent 应自行检查仓库、完成配置、执行验证，并只询问无法�
 - 项目网址：https://www.ltm-monitor.com
 - Gitee 仓库：https://gitee.com/xiaopengyouGU/LTM_Monitor
 - 作者主页：https://gitee.com/xiaopengyouGU
-- 当前版本安装包：https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.0
+- 当前版本安装包：https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.1
 
 **开始修改前必须阅读 [ARCHITECTURE.md](ARCHITECTURE.md)。**
 该文档定义分层、对象所有权、线程边界和主数据流；本文件给出可执行流程和接口细节。
@@ -582,6 +582,29 @@ QWidget *view = chart.getViewWidget(0);
 - `computeFFT()`：频谱计算。
 - `View_Waveform`、`View_Spectrum`、`View_WaveformSpectrum`、`View_XY`、
   `View_QuadGrid` 五类视图。
+- `setWindowLen()`：自动视图的显示窗口，单位秒。
+- `setViewRange()` / `getViewRange()`：手动范围与当前 X 轴范围。
+- `setAutoFollow()` / `autoFollow()`：单视图 X 轴自动跟随。
+- `setAutoScaleY()` / `autoScaleY()`：单视图 Y 轴自动缩放。
+- `resetViewAutoMode()`：恢复当前视图 X/Y 自动模式并退出测量。
+- `setMeasurementEnabled()` / `measurementEnabled()`：双测量杆与视图暂停状态。
+
+每个视图的模式彼此独立。若一个视图设为 30 秒自动窗口，另一个视图手动查看
+100 秒，自动视图仍保持最近 30 秒，手动范围只扩大底层取数并集。
+
+```cpp
+const int wave = chart.createView(View_Waveform);
+chart.setWindowLen(30.0);
+chart.setAutoFollow(wave, true);
+chart.setAutoScaleY(wave, true);
+
+chart.setAutoFollow(wave, false);
+chart.setViewRange(wave, 0.0, 100.0);
+chart.resetViewAutoMode(wave);
+```
+
+QWidget、轴范围和测量杆交互只能在 UI 线程执行。管理多个视图时仍只创建一个
+`ChartManager`；四宫格也必须使用 `View_QuadGrid`，不能创建四个 Manager。
 
 ### 传输与协议
 
@@ -719,6 +742,10 @@ if (m_context.publishChannelSamples)
 单调时间轴；源时间回退或流中断超过 1 秒时自动重锚，后续时间保持严格递增。
 `values` 长度必须等于 `times.size() * channelCount`，通道号按
 `firstChannel + (sample * channelCount + channel)` 映射。
+
+该入口在 DataHub 工作线程执行，并按 15ms 聚合后发布给图表和 API。不同
+`sourceId` 各自维护时间轴；如果多个来源写同一个通道，写入方必须自行避免时间顺序
+冲突。时间戳必须是有限且严格递增的 double 秒，非法批次会被整批忽略。
 
 需要把 RTT、printf 或调试信息写入控制台时使用：
 

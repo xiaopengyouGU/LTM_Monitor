@@ -8,7 +8,7 @@
 
 ## 安装包
 
-当前版本 **v0.5.0**（2026-10-28），安装包见 [**安装包下载**](https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.0)（Windows 64 位，MIT 开源）。
+当前版本 **v0.5.1**（2026-11-10），安装包见 [**安装包下载**](https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.1)（Windows 64 位，MIT 开源）。
 上位机配置、MCU 接入与二次开发可使用 [**Agent Skills**](documents/LTM-Agent.skills)。
 
 安装目录内自带维护工具 `maintenancetool.exe`：程序启动时会自动检查一次新版本，也可在
@@ -43,7 +43,8 @@
 
 ## 核心特性
 
-- **1000Hz / 32 通道**：传输层批量转发，数据线程集中解析，图表使用环形缓冲和 LTTB 降采样。
+- **1000Hz / 32 通道**：传输层批量转发，数据线程集中解析，图表使用环形缓冲、M4 实时降采样和
+  LTTB 数据分析降采样。
 - **多介质统一协议**：串口、网口和 CAN-FD 共用 LTM；CAN-FD 通过 `0x100/0x101` 区分上下行。
   VOFA+ JustFloat 通过串口接入，控制台下发仍发送原始字节。
 - **CAN-FD 与升级**：支持原始帧抓包、收发过滤、串口 IAP 和 CAN-FD UDS。
@@ -53,6 +54,15 @@
 - **AI 数据接口**：API 与图表并列消费同一批 `ChannelData`，默认通过
   `http://127.0.0.1:8787/api/v1/data` 提供游标增量查询和受限通道写入，操作契约见
   [LTM-Agent.skills](documents/LTM-Agent.skills)。
+
+## 图表交互
+
+- 支持波形、频谱、波形+频谱、XY、四宫格五种视图；所有视图由同一个 `ChartManager` 管理。
+- 主界面“模式”下拉框控制当前视图的自动/手动模式；拖拽或缩放后自动切到手动。
+- 每个视图独立维护 X 轴跟随和 Y 轴自动缩放，手动视图的时间范围不会影响其他自动视图。
+- 双击图表恢复 X/Y 自动模式；右键可单独开关 Y 轴自动缩放或启用测量。
+- 测量模式提供两条可拖动竖向测量杆，显示各曲线在两个位置上的 Y 值和 ΔY。
+- 测量只冻结当前视图，DataHub、图表历史和 HTTP API 仍持续采集。
 
 ## 通讯协议移植
 
@@ -69,7 +79,7 @@ LTM 是面向上位机与嵌入式设备通信的轻量协议：9 种数据类�
 
 详细架构说明（分层 / 线程模型 / 数据流 / 代码约定）：[ARCHITECTURE.md](documents/ARCHITECTURE.md)
 
-V0.5.0 采用单向依赖的模块化单体：
+V0.5.1 采用单向依赖的模块化单体：
 
 ```
 application（AppRuntime 组合根）
