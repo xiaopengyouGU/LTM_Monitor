@@ -14,6 +14,9 @@
 // 传输层常量（CAN-FD / ISO-TP SF_CanFD）
 // ============================================================
 static constexpr int IAP_RESET_DELAY_MS = 1000;   // IAP：发复位指令后等 BootLoader 就绪再启动升级
+// CAN-FD：App 收到请求 ID 上的任何一帧都会软复位进 BootLoader，因此触发帧必须单独发，
+// 且要等 BootLoader 起来（CAN 重新初始化约 0.5~1s）再开始 UDS 请求。
+static constexpr int CANFD_BOOT_SETTLE_MS = 1200;
 
 // ============================================================
 // 私有实现（Pimpl）：UI / 协议引擎 / 传输层全部收敛于此
@@ -171,7 +174,21 @@ void UdsWidget::Private::onStart()
         QTimer::singleShot(IAP_RESET_DELAY_MS, uds,
                            [this]() { m_server->start(m_firmware); });
     } else {
-        m_server->start(m_firmware);
+        // CAN-FD：App 对请求 ID 上的任何一帧都会 ltm_sys_reset()，所以这一帧必然被 App 吃掉，
+        // 不能当 UDS 请求用。先单独发一帧触发复位，等 BootLoader 的 CAN 重新初始化完成，
+        // 再开始 0x10 01 / 0x10 02 ... 否则第一次请求一定撞在“板子正在复位”的空窗期上。
+        DHubCanfdFrame trigger;
+        trigger.id    = m_reqId;
+        trigger.isFd  = true;
+        trigger.flags = 0x01;                    // BRS 加速
+        trigger.len   = 8;
+        trigger.data  = QByteArray(8, '\0');     // 内容无意义，App 只看 ID
+        m_hub->sendCanfdBatch(trigger, 1, 0, false);
+        log(QString("已发送 BootLoader 触发帧（0x%1），等待 %2 ms 后开始 UDS")
+                .arg(QString::number(m_reqId, 16).toUpper())
+                .arg(CANFD_BOOT_SETTLE_MS));
+        QTimer::singleShot(CANFD_BOOT_SETTLE_MS, uds,
+                           [this]() { m_server->start(m_firmware); });
     }
 }
 

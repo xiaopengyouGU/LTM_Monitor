@@ -8,16 +8,26 @@
 
 ## 安装包
 
-当前版本 **v0.5.3**（2026-12-01），安装包见 [**安装包下载**](https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.3)（Windows 64 位，MIT 开源）。
-本版重做 CAN-FD 取数与时间戳链路：轮询周期 20ms → 5ms（配套 `PreciseTimer`），1kHz 遥测不再丢 96% 样本；
-补齐总线关闭自愈、掉线自救与跨厂商兼容（智嵌 `zlgcan.dll` / 创芯 `ControlCANFD.dll` 各走各的分支）。
+当前版本 **v0.5.4**（2026-12-01），安装包见 [**安装包下载**](https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.4)（Windows 64 位，MIT 开源）。
+本版修复 **CAN-FD UDS 升级流程**：触发帧与首个 UDS 请求分离、补 `0x10 01` 默认会话、放宽重试预算，
+并修正 `App 起始` 默认地址；V0.5.3 的 CAN-FD 取数与时间戳修复保持不变。
 上位机配置、MCU 接入与二次开发可使用 [**Agent Skills**](documents/LTM-Agent.skills)。
 
 安装目录内自带维护工具 `maintenancetool.exe`：程序启动时会自动检查一次新版本，也可在
 **关于… → 检查更新** 手动检查。确认后程序退出、更新器接管，只下载有变化的组件（通常 2MB 左右），
 不需要重新下载完整安装包。
 
-## 本版要点（V0.5.3）
+## 本版要点（V0.5.4）
+
+- **UDS 升级：触发帧单独发送**。App 对请求 ID（`0x7F0`）上的**任何**一帧都会软复位进 BootLoader，
+  所以这一帧必然被 App 吃掉。原实现把它当第一个 `0x10 02` 请求用，复位空窗期里必然超时。
+  现在先单独发一帧触发，等 **1200ms** 让 BootLoader 重新初始化 CAN，再开始 UDS。
+- **补 `0x10 01` 默认会话**。BootLoader 只有 `0x10 01` 会清 `download_active`，上一次失败/中断
+  留下的下载态会让新的 `0x34` 一直回 `NRC 0x31`。默认会话无应答也继续，不阻塞流程。
+- **重试预算** `maxRetry` 3 → 6；超时提示补充排查方向（分析仪发送异常 / 未进 BootLoader / 波特率不符）。
+- **`App 起始` 默认值** 由 `0x02008000` 改为 N32H473 的 A 槽 `0x08014000`（B 槽 `0x0804A000`）。
+
+## V0.5.3 要点（CAN-FD 取数链路）
 
 - **CAN-FD 取数频率**：轮询 20ms → 5ms，并把轮询定时器从 `CoarseTimer` 改为 `PreciseTimer`
   （Windows 默认 15.6ms 定时精度会把 5ms 拉长）。1kHz 遥测下，曲线从“每 45ms 一个点”恢复为“每 1ms 一个点”。

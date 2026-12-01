@@ -53,6 +53,7 @@ public:
     enum State
     {
         Uds_Idle = 0,
+        Uds_DefaultSession,     // 等待 0x50 01（只为清 BootLoader 的 download_active）
         Uds_Session,            // 等待 0x50 02
         Uds_SecuritySeed,       // 等待 0x67 01 + seed
         Uds_SecurityKey,        // 等待 0x67 02
@@ -64,6 +65,8 @@ public:
     };
 
     void send(const QByteArray &payload);       // 发请求 + 启动超时
+    void beginDefaultSession();                 // 0x10 01：清残留下载态
+    void beginProgSession();                    // 0x10 02：编程会话
     void handleResponse(const QByteArray &resp);
     void nextTransferBlock();
     void finish(bool ok, const QString &msg);
@@ -72,10 +75,10 @@ public:
     UdsServer   *uds = nullptr;                 // 外层（发信号用）
     QTimer      *timer = nullptr;
 
-    quint32     appBase   = 0x02008000;
+    quint32     appBase   = 0x08014000;   // N32H473 A 槽（B 槽 0x0804A000）
     int         chunkSize = 60;
     int         rxTimeout = 1000;
-    int         maxRetry  = 3;
+    int         maxRetry  = 6;            // BootLoader 启动约 1s，留足重试预算
 
     State       state     = Uds_Idle;
     QByteArray  firmware;
@@ -123,7 +126,7 @@ void UdsServer::start(const QByteArray &firmware)
     }
 
     d->firmware = firmware;
-    d->state    = Private::Uds_Session;
+    d->state    = Private::Uds_DefaultSession;
     d->seq      = 0;
     d->sendPos  = 0;
     d->retry    = 0;
@@ -131,12 +134,29 @@ void UdsServer::start(const QByteArray &firmware)
     d->crcLocal = 0xFFFFFFFFUL;
 
     emit activeChanged(true);
-    emit progressChanged(0, "编程会话...");
+    emit progressChanged(0, "复位会话...");
 
+    // 先回默认会话再进编程会话：BootLoader 只有 0x10 01 会清 download_active，
+    // 上一次失败或中断留下的下载态会让新的 0x34 一直回 NRC 0x31。
+    d->beginDefaultSession();
+}
+
+void UdsServer::Private::beginDefaultSession()
+{
+    QByteArray req;
+    req.append(char(0x10));
+    req.append(char(0x01));
+    send(req);
+}
+
+void UdsServer::Private::beginProgSession()
+{
+    state = Uds_Session;
+    emit uds->progressChanged(0, "编程会话...");
     QByteArray req;
     req.append(char(0x10));
     req.append(char(UDS_SESSION_PROG));
-    d->send(req);
+    send(req);
 }
 
 void UdsServer::stop()
@@ -180,6 +200,12 @@ void UdsServer::Private::handleResponse(const QByteArray &resp)
 {
     if (resp.size() < 1) return;
     const quint8 sid = quint8(resp[0]);
+
+    // 默认会话这一步只是清残留状态：任何应答（含 NRC）都继续进入编程会话
+    if (state == Uds_DefaultSession) {
+        beginProgSession();
+        return;
+    }
 
     // 负响应：0x7F + SID + NRC
     if (sid == 0x7F && resp.size() >= 3) {
@@ -289,8 +315,18 @@ void UdsServer::Private::send(const QByteArray &payload)
 void UdsServer::Private::onTimeout()
 {
     if (stop || state == Uds_Idle || state == Uds_Done) return;
+
+    // 默认会话不是必需步骤：没应答也直接进入编程会话
+    if (state == Uds_DefaultSession) {
+        timer->stop();
+        emit uds->logMessage(QStringLiteral("默认会话无应答，直接进入编程会话"));
+        beginProgSession();
+        return;
+    }
+
     if (++retry > maxRetry) {
-        finish(false, "响应超时");
+        finish(false, QStringLiteral("响应超时：设备未应答。常见原因——分析仪发送通道异常（请拔插 USB）、"
+                                     "未进入 BootLoader、CAN-FD 未打开或波特率不符"));
         return;
     }
     emit uds->logMessage(QString("响应超时，重试 %1/%2").arg(retry).arg(maxRetry));
