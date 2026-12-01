@@ -8,13 +8,27 @@
 
 ## 安装包
 
-当前版本 **v0.5.2**（2026-11-10），安装包见 [**安装包下载**](https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.2)（Windows 64 位，MIT 开源）。
-本版完善插件 SDK、CMake 包、最小模板与 Agent 构建流程，并修复切换可见通道后 Y 轴不及时缩放的问题。
+当前版本 **v0.5.3**（2026-12-01），安装包见 [**安装包下载**](https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.3)（Windows 64 位，MIT 开源）。
+本版重做 CAN-FD 取数与时间戳链路：轮询周期 20ms → 5ms（配套 `PreciseTimer`），1kHz 遥测不再丢 96% 样本；
+补齐总线关闭自愈、掉线自救与跨厂商兼容（智嵌 `zlgcan.dll` / 创芯 `ControlCANFD.dll` 各走各的分支）。
 上位机配置、MCU 接入与二次开发可使用 [**Agent Skills**](documents/LTM-Agent.skills)。
 
 安装目录内自带维护工具 `maintenancetool.exe`：程序启动时会自动检查一次新版本，也可在
 **关于… → 检查更新** 手动检查。确认后程序退出、更新器接管，只下载有变化的组件（通常 2MB 左右），
 不需要重新下载完整安装包。
+
+## 本版要点（V0.5.3）
+
+- **CAN-FD 取数频率**：轮询 20ms → 5ms，并把轮询定时器从 `CoarseTimer` 改为 `PreciseTimer`
+  （Windows 默认 15.6ms 定时精度会把 5ms 拉长）。1kHz 遥测下，曲线从“每 45ms 一个点”恢复为“每 1ms 一个点”。
+- **时间戳单位自适应**：兼容三种驱动口径（epoch 微秒 / epoch 毫秒 / 设备启动后微秒），
+  修复曲线被压成一条竖线的问题。
+- **掉线与自愈**：打开/重连后自动 `ResetCAN + StartCAN`；发送失败三级自救（重发 → 复位通道 → 整机重开）；
+  在线判定加防抖，掉线不再弹模态框。
+- **跨厂商兼容**：智嵌 `zlgcan.dll`（`GetReceiveNum` 恒 0、`GetValue` 返回野指针、未导出
+  `ZCAN_ReadChannelStatus`）与创芯 `ControlCANFD.dll` 按 `vendor` 分流，互不影响。
+
+详情见 [Agent Skills · CAN-FD](documents/LTM-Agent.skills) 一节。
 
 ## 软件界面
 
@@ -55,6 +69,8 @@
 - **AI 数据接口**：API 与图表并列消费同一批 `ChannelData`，默认通过
   `http://127.0.0.1:8787/api/v1/data` 提供游标增量查询和受限通道写入，操作契约见
   [LTM-Agent.skills](documents/LTM-Agent.skills)。
+  回环模式还可通过 API 受控操作现有串口、CAN-FD、网口和 LTM 命令，结果与界面共享
+  同一套 DataHub 状态和信号。
 
 ## 图表交互
 

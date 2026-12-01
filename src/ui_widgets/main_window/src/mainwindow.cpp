@@ -712,11 +712,11 @@ void MainWindow::Private::doCanfdError(const QString &message)
 
 void MainWindow::Private::doCanfdOnlineChanged(bool online)
 {
+    // 不做模态弹窗：CAN-FD 掉线是运行期事件，模态框会阻塞 UI 线程，
+    // 使排空/表格更新卡死，反而更容易把接收缓冲顶爆。只在控制台/状态栏/日志里报告。
     const QString message = online ? "[CANFD] 设备恢复在线" : "[CANFD] 设备掉线";
     if (consoleWidget) consoleWidget->appendText(message + "\n");
     logMessage(online ? 1 : 3, message);
-    if (!online)
-        QMessageBox::warning(main, "CAN-FD", message);
     if (status) status->setInfo(message);
 }
 

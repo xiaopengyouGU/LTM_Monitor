@@ -204,6 +204,54 @@ config/chart_dialog.json
 3. 点击“打开CAN-FD”。
 4. LTM-over-CANFD 上行 ID 为 `0x101`，下行 ID 为 `0x100`。
 
+> Agent 也可直接走 HTTP 控制面：`POST /api/v1/canfd/open`、`POST /api/v1/canfd/send`，
+> 无需操作界面（见 6.6 底层传输控制）。
+
+#### 厂商与驱动
+
+| 厂商 | 驱动 DLL | 设备类型 |
+|---|---|---|
+| 智嵌物联 | `zlgcan.dll`（USB CDC 虚拟串口） | 41=UCANFD-200（2 通道）/ 42=UCANFD-100（1 通道） |
+| 创芯科技 | `ControlCANFD.dll`（USB 驱动 + DeviceIoControl） | 同上 |
+
+厂商下拉只决定**优先加载哪个 DLL**，加载失败会回退到另一个；切换厂商时 `open()` 会重新加载对应
+DLL（`vendor` 与 `driverPath` 都参与配置比较），不会误复用旧会话。
+
+#### 智嵌 `zlgcan.dll` v1.1.15 的四个已知问题（已在模块内规避）
+
+| 现象 | 根因 | 模块处理 |
+|---|---|---|
+| 永远收不到帧 | `ZCAN_GetReceiveNum` 恒返回 0，旧代码“有数才读” | 改为每轮**无条件** `ZCAN_Receive/ReceiveFD`，单批上限 512 帧 |
+| 打印配置即崩进程 | `IProperty::GetValue` 返回野指针 | 按厂商禁用回读（仅智嵌），只用 `SetValue` |
+| TEC/REC 永远是 0 | 该版本未导出 `ZCAN_ReadChannelStatus` | 运行时探测，缺失时标记“不支持”，不伪造 0 |
+| `close → open` 后一帧都收不到（错误码仍为 `0x0`） | 驱动 USB 上行流死掉，`ResetCAN` 救不了 | 打开复用守卫（配置未变不重开）；彻底恢复需**重新插拔 USB** 或重启进程 |
+
+#### 采数与轮询
+
+- 默认轮询 `5ms` + `Qt::PreciseTimer`。1kHz 遥测在 5ms 轮询下每轮约 5 帧，余量充足；
+  20ms 轮询 + `CoarseTimer`（Windows 15.6ms 精度）会丢掉约 96% 样本，表现为曲线只有稀疏点。
+- 判据：`GET /api/v1/data` 里每批的 `times` 数组长度应≈40~50、相邻样本间隔 **1.00ms**；
+  若每批只有 1 个样本、批间隔 40~60ms，说明取数太慢。
+
+#### 总线关闭（bus-off）自愈
+
+- 上位机侧：打开/重连后自检通道错误码，为 `0x20` 时自动 `ResetCAN + StartCAN`；发送失败时
+  三级自救（重发 → 复位通道 → 整机重开）。
+- 下位机侧：`ltm_canfd_check()` 每次调用都会检查 `FDCAN_GetProtocolStatus`，bus-off 时清
+  `CCCR.INIT` 重新入网（N32H473 HAL 的 `canfd_check_bus_off()`），恢复次数可用
+  `ltm_canfd_check(4, &n)` 读取。
+
+#### BootLoader 刷写（UDS over CAN-FD）
+
+- 请求 ID `0x7F0`，应答 ID `0x7F1`，仲裁 1Mbps / 数据 5Mbps，ISO-TP 单帧 + 多帧。
+- 流程：`0x10 01`（回默认会话）→ `0x10 02`（编程会话）→ `0x27` → `0x34` → `0x36`×N → `0x37` → `0x11 01`。
+- 两个坑：
+  1. **目标槽永远是 active 的反面**（`bootloader.c`：`target = active ^ 1`）；镜像向量表 `PC` 必须落在该槽，
+     否则首块 `0x36` 回 `NRC 0x31`。
+  2. **只有 `0x10 01` 会清 `download_active`**；只发 `0x10 02` 时，残留的下载态会让新的 `0x34`
+     一直回 `NRC 0x31`。所以刷写前必须先回默认会话。
+- 槽地址（N32H473）：A = `0x08014000`，B = `0x0804A000`，每槽 `0x36000`。
+
 ### 网口
 
 1. 填写设备 IP、端口和本机网卡。
@@ -394,6 +442,97 @@ Invoke-RestMethod -Method Post `
 
 写入仅在 API 监听回环地址且 `ApiConfig.allowChannelWrite=true` 时可用，否则返回
 `403 Forbidden`。不要与真实设备插件同时写同一组通道。
+
+### 6.6 底层传输控制
+
+控制接口仅在回环监听且 `ApiConfig.allowTransportControl=true` 时开放。请求成功
+返回 `202 Accepted`，只表示命令已交给 DataHub；真实打开/关闭结果通过状态和事件接口
+异步获取。
+
+| 方法 | 路径 | 作用 |
+| --- | --- | --- |
+| GET | `/api/v1/transports` | 串口、CAN-FD、网口在线状态 |
+| GET | `/api/v1/serial/ports` | 当前串口列表 |
+| GET | `/api/v1/transport/events?after_seq=0&limit=100` | 传输状态、收发和错误事件 |
+| POST | `/api/v1/serial/open` | 打开串口 |
+| POST | `/api/v1/serial/close` | 关闭串口 |
+| POST | `/api/v1/serial/send` | 原始串口发送 |
+| POST | `/api/v1/serial/protocol` | 切换串口协议 |
+| POST | `/api/v1/serial/period_send` | 周期发送 |
+| POST | `/api/v1/serial/stop_period_send` | 停止周期发送 |
+| POST | `/api/v1/canfd/open` | 打开 CAN-FD |
+| POST | `/api/v1/canfd/close` | 关闭 CAN-FD |
+| POST | `/api/v1/canfd/send` | 单帧或批量发送 CAN-FD |
+| POST | `/api/v1/canfd/stop_send` | 停止周期/批量发送 |
+| POST | `/api/v1/ethernet/open` | 打开 TCP 连接 |
+| POST | `/api/v1/ethernet/close` | 关闭 TCP 连接 |
+| POST | `/api/v1/ltm/start` | 发送 LTM 启动命令 |
+| POST | `/api/v1/ltm/stop` | 发送 LTM 停止命令 |
+| POST | `/api/v1/ltm/reset` | 发送 LTM 复位命令 |
+| POST | `/api/v1/ltm/text` | 发送 LTM 文本 |
+| POST | `/api/v1/ltm/target` | 发送目标值 |
+| POST | `/api/v1/ltm/pid_parameters` | 发送 PID 参数 |
+| POST | `/api/v1/ltm/pid_period` | 发送控制周期 |
+
+`transport/events` 默认最多缓存 512 条，可通过 `ApiConfig.maxTransportEvents`
+调整。事件中的二进制数据默认返回 hex；追加大 `data_format=base64` 可避免 hex 膨胀。
+事件游标与通道数据游标相互独立。
+
+字节数据统一使用 `data` 字段，`format` 支持：
+
+- `text` / `utf8`：普通文本。
+- `hex`：十六进制，可带空格、冒号或短横线。
+- `base64`：二进制安全传输。
+
+打开串口：
+
+```json
+{
+  "port": 3,
+  "baud": 115200,
+  "data_bits": 8,
+  "stop_bits": 1,
+  "check": 0
+}
+```
+
+原始串口发送：
+
+```json
+{
+  "format": "hex",
+  "data": "AA 55 01"
+}
+```
+
+CAN-FD 发送：
+
+```json
+{
+  "id": "0x123",
+  "channel": 0,
+  "is_fd": true,
+  "brs": true,
+  "format": "hex",
+  "data": "01 02 03 04",
+  "count": 1,
+  "interval_ms": 0,
+  "id_increase": false
+}
+```
+
+异步打开失败示例：
+
+```text
+POST /api/v1/serial/open -> 202
+GET  /api/v1/transports
+serial.online = false
+serial.message = "未找到串口"
+```
+
+控制请求仍然通过 `DataHub` 执行，所以主界面的连接状态、CAN-FD 表格、控制台和编辑器
+行为会随同一个 DataHub 信号链自然更新。API 不得直接调用底层模块，也不得重复维护
+第二套设备状态。
 
 ## 7. MCU 接入 LTM
 

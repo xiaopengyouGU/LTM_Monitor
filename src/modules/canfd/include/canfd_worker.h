@@ -26,7 +26,7 @@ signals:
     void canfdClosed();
     void canfdError(const QString &msg);
     void canfdOnlineChanged(bool online);   // 设备在线状态变化（热插拔检测，分频轮询）
-    void canfdBusError(uint32_t errCode, int channel);   // 总线错误（分频轮询检测）
+    void canfdBusError(uint32_t errCode, int channel);   // 总线错误/总线关闭（分频轮询检测）
     void framesSent(const QList<CanfdFrame> &frames);       // 已发送帧（Tx 回显，Worker 线程发出）
 
 public slots:
@@ -57,13 +57,16 @@ private:
     quint32         m_sendId = 0;             // 当前发送 ID
     int             m_sendRemain = 0;         // 剩余待发送帧数
     bool            m_idInc = false;          // 是否 ID 自增
-    CanfdFrame sendOneFrame();                // 发送一帧（含 ID 自增）
+    bool            sendOneFrame(CanfdFrame &out);   // 发送一帧（含 ID 自增），返回是否成功
+    bool            tryTransmit(const CanfdFrame &frame);   // 发送失败时复位通道并重发一次
 
-    int  m_activeCheckCount = 0;              // 热插拔检测计数（分频轮询定时器）
-    bool m_online = true;                     // 上次检测的在线状态
+    void updateConnectionState();             // 设备在线检测 + 防抖 + 自动重连
+    void do_linkSelfCheck();                  // 打开后 3s 打印一次链路自检（队列/错误计数）
 
-    uint32_t m_lastErr[2] = {0, 0};           // 上次上报的通道错误码（去重）
-    qint64   m_lastErrTime[2] = {0, 0};       // 上次上报时间（同码 60s 节流）
+    int  m_tickCount = 0;                     // 轮询节拍计数（分频用）
+    int  m_offlineCount = 0;                  // 连续判定离线的采样次数（防抖）
+    int  m_recoverAttempts = 0;               // 掉线后自动重连尝试次数
+    bool m_online = true;                     // 上次对外发布的在线状态
 };
 
 #endif // CANFD_WORKER_H

@@ -133,6 +133,9 @@ QString CanfdDriver::load(const CanfdConfig &config)
 
         // 旧 DLL 也可能导出该接口，拿不到时仅关闭总线错误读取。
         pimpl->resolve("ZCAN_ReadChannelErrInfo", pimpl->api.readChannelErrInfo);
+        // 总线关闭后恢复、错误计数器读取：缺失时降级为“只能手动重开设备”。
+        pimpl->resolve("ZCAN_ResetCAN", pimpl->api.resetCan);
+        pimpl->resolve("ZCAN_ReadChannelStatus", pimpl->api.readChannelStatus);
 
         pimpl->loadedPath = pimpl->library.fileName();
         pimpl->loaded = true;

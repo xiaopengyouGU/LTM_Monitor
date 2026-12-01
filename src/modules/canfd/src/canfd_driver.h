@@ -12,6 +12,20 @@ typedef struct tagCanfdChannelErrInfo
     BYTE arLost_ErrData;
 } CanfdChannelErrInfo;
 
+// 同上：通道状态寄存器（TEC/REC 错误计数器），用于区分“总线关闭”与“USB 掉线”。
+typedef struct tagCanfdChannelStatus
+{
+    BYTE errInterrupt;
+    BYTE regMode;
+    BYTE regStatus;
+    BYTE regALCapture;
+    BYTE regECCapture;
+    BYTE regEWLimit;
+    BYTE regRECounter;
+    BYTE regTECounter;
+    UINT Reserved;
+} CanfdChannelStatus;
+
 // CAN-FD 驱动加载器：QLibrary 与 ZCAN 函数表的唯一封装点。
 // 驱动差异止步于此，CanfdController 及以上层不关心具体 DLL。
 class CanfdDriver
@@ -34,6 +48,8 @@ public:
         using GetIPropertyFn      = IProperty *(FUNC_CALL *)(DEVICE_HANDLE);
         using ReleaseIPropertyFn  = UINT (FUNC_CALL *)(IProperty *);
         using ReadChannelErrInfoFn = UINT (FUNC_CALL *)(CHANNEL_HANDLE, CanfdChannelErrInfo *);
+        using ResetCanFn           = UINT (FUNC_CALL *)(CHANNEL_HANDLE);
+        using ReadChannelStatusFn  = UINT (FUNC_CALL *)(CHANNEL_HANDLE, CanfdChannelStatus *);
 
         OpenDeviceFn         openDevice = nullptr;
         CloseDeviceFn        closeDevice = nullptr;
@@ -49,6 +65,8 @@ public:
         GetIPropertyFn       getIProperty = nullptr;
         ReleaseIPropertyFn   releaseIProperty = nullptr;
         ReadChannelErrInfoFn readChannelErrInfo = nullptr;
+        ResetCanFn           resetCan = nullptr;
+        ReadChannelStatusFn  readChannelStatus = nullptr;
     };
 
     CanfdDriver();

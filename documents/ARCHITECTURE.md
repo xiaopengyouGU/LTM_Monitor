@@ -174,6 +174,19 @@ VOFA+ 模式下控制台下发仍为原始串口字节，不添加 LTM 或 Modbu
 - 表格不可见或暂停时不生成表格字符串
 - 图表/API 数据处理先于表格格式化
 
+#### 驱动适配层（`src/modules/canfd`）
+
+厂商差异全部收敛在 `CanfdController`，DataHub 及以上不感知具体 DLL：
+
+- **取数**：每轮无条件 `ZCAN_Receive / ZCAN_ReceiveFD`（单批上限 512 帧）。
+  智嵌 `zlgcan.dll` 的 `ZCAN_GetReceiveNum` 恒返回 0，不能作为“有没有帧”的判据。
+- **轮询**：默认 5ms + `Qt::PreciseTimer`。20ms 轮询在 1kHz 遥测下会丢约 96% 样本。
+- **时间戳**：三档单位自适应（epoch 微秒 / epoch 毫秒 / 设备启动后微秒），
+  设备相对时间用首帧校准映射到主机 epoch。
+- **厂商分流**：`IProperty::GetValue` 仅在非智嵌驱动上调用（智嵌返回野指针会崩进程）；
+  `ZCAN_ReadChannelStatus` 运行时探测，缺失时不下发 TEC/REC。
+- **恢复**：打开/重连后自检 bus-off 并 `ResetCAN + StartCAN`；发送失败三级自救。
+
 ### 6.3 时间与聚合
 
 所有主机侧数据源共享 DataHub 的同一个单调时钟基准：
@@ -254,6 +267,11 @@ API 使用有界 deque 缓存：
 
 API 是监听与缓存消费者，不直接读取 QWidget，也不会自行解析设备协议。
 Agent 的完整操作与接口契约见 [LTM-Agent.skills](LTM-Agent.skills)。
+
+回环模式下，`ApiConfig.allowTransportControl` 还会开放受控的串口、CAN-FD、网口和
+LTM 命令入口。所有控制请求只转换为 `ApiManager` 信号，再由组合根接到现有
+`DataHub` slots；打开结果、在线状态、错误和收发事件继续由 DataHub 原信号返回，因此
+主界面与 API 观察到的是同一套状态，不存在第二条设备控制链。
 
 ## 9. 图表表现层
 
@@ -355,4 +373,4 @@ CMake/CTest 会注入 Qt DLL、Qt 插件和 MinGW 运行环境。核心测试覆
 src/ui_widgets/status_bar/include/status_bar.h
 ```
 
-当前版本为 `0.5.2`。状态栏、在线更新、安装器和 SDK 元数据必须使用同一版本号。
+当前版本为 `0.5.3`。状态栏、在线更新、安装器和 SDK 元数据必须使用同一版本号。

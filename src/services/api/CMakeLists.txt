@@ -8,12 +8,14 @@ qt_standard_project_setup()
 set(SOURCES
     src/api_manager.cpp
     src/api_worker.cpp
+    src/api_worker_control.cpp
 )
 
 set(HEADERS
     include/api_manager.h
     src/api_manager_private.h
     src/api_worker.h
+    src/api_worker_private.h
 )
 
 add_library(${PROJECT_NAME} SHARED ${SOURCES} ${HEADERS})

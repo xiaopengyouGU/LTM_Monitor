@@ -4,13 +4,22 @@
 #include <QDateTime>
 #include <QTimer>
 
+namespace
+{
+    const int kOnlineCheckMs = 250;      // 在线状态采样周期（ms）
+    const int kMaxRecover    = 20;       // 掉线后自动重连的最大尝试次数（约 5s）
+    const int kSelfCheckMs   = 3000;     // 打开后多久打印一次链路自检
+}
+
 CanfdWorker::CanfdWorker(QObject *parent)
     : QObject(parent)
 {
     m_controller = new CanfdController(this);   // 与 worker 同线程
 
     m_timer = new QTimer(this);                 // 轮询接收定时器
-    m_timer->setTimerType(Qt::CoarseTimer);
+    // Windows 默认定时器精度 15.6ms，CoarseTimer 会把 5ms 拉长成 15.6ms；
+    // 1kHz 遥测必须用 PreciseTimer（内部会提升系统定时器分辨率）。
+    m_timer->setTimerType(Qt::PreciseTimer);
     m_timer->setInterval(m_config.pollIntervalMs);
     m_timer->setSingleShot(false);              // 定时器周期调用
     m_timer->stop();
@@ -60,7 +69,12 @@ void CanfdWorker::open(const CanfdConfig &config)
 void CanfdWorker::close()
 {
     m_timer->stop();
+    m_sendTimer->stop();
+    m_sendRemain = 0;
     m_opened = false;
+    m_offlineCount = 0;
+    m_recoverAttempts = 0;
+    m_online = true;
     m_controller->close();          // 内部根据实际状态决定是否发 closed 信号
 }
 
@@ -70,10 +84,53 @@ void CanfdWorker::send(const CanfdFrame &frame)
         emit canfdError(QString("CAN-FD 设备未打开"));
         return;
     }
-    m_controller->transmit(frame.channel, frame);
+    // 发送失败不再回显为“已发送”，避免表格里出现根本没上总线的帧
+    if (!tryTransmit(frame))
+        return;
     CanfdFrame f = frame;
     f.timestampEpochMs = QDateTime::currentMSecsSinceEpoch();
     emit framesSent({f});
+}
+
+// 发送失败的处理：先做一次“复位通道 + 重发”自救（覆盖总线关闭），
+// 仍然失败就把驱动原始状态全部打进日志，便于判断是链路坏了还是总线坏了。
+bool CanfdWorker::tryTransmit(const CanfdFrame &frame)
+{
+    if (m_controller->transmit(frame.channel, frame, true))
+        return true;
+
+    uint8_t tec = 0, rec = 0, reg = 0;
+    const bool hasStatus = m_controller->channelStatus(frame.channel, tec, rec, reg);
+    const uint32_t err = m_controller->channelErrorCode(frame.channel);
+    const QString counters = hasStatus ? QString("TEC=%1 REC=%2").arg(tec).arg(rec)
+                                       : QStringLiteral("TEC/REC=不支持");
+    if (err != 0)
+        emit canfdBusError(err, frame.channel);
+
+    if (m_config.autoRecover && m_controller->resetChannel(frame.channel)
+        && m_controller->transmit(frame.channel, frame, true)) {
+        emit canfdError(QString("通道%1 发送失败(错误=0x%2 %3)，已复位通道并重发成功")
+                            .arg(frame.channel + 1).arg(err, 0, 16).arg(counters));
+        return true;
+    }
+
+    // 第三级自救：驱动会话被搞挂（总线关闭 0x20 / IsDeviceOnLine 变 0）时，
+    // 复位通道也救不回来，只能整机重开。重开后重发一次。
+    if (m_config.autoRecover && m_controller->restart()
+        && m_controller->transmit(frame.channel, frame, true)) {
+        emit canfdError(QString("通道%1 发送失败(错误=0x%2 %3)，已重新打开设备并重发成功")
+                            .arg(frame.channel + 1).arg(err, 0, 16).arg(counters));
+        m_offlineCount = 0;
+        m_recoverAttempts = 0;
+        m_online = true;
+        emit canfdOnlineChanged(true);
+        return true;
+    }
+
+    emit canfdError(QString("通道%1 发送失败：错误=0x%2 %3；%4")
+                        .arg(frame.channel + 1).arg(err, 0, 16).arg(counters)
+                        .arg(m_controller->linkDiagnostic()));
+    return false;
 }
 
 void CanfdWorker::do_controllerOpened(bool success, const QString &msg)
@@ -81,10 +138,11 @@ void CanfdWorker::do_controllerOpened(bool success, const QString &msg)
     m_opened = success;
     if (success) {
         m_online = true;                            // 重置在线状态和计数器
-        m_activeCheckCount = 0;
-        m_lastErr[0] = m_lastErr[1] = 0;            // 重置错误去重/节流状态
-        m_lastErrTime[0] = m_lastErrTime[1] = 0;
+        m_offlineCount = 0;
+        m_recoverAttempts = 0;
+        m_tickCount = 0;
         m_timer->start(m_config.pollIntervalMs);
+        QTimer::singleShot(kSelfCheckMs, this, &CanfdWorker::do_linkSelfCheck);
     }
     emit canfdOpened(success, msg);
 }
@@ -92,6 +150,7 @@ void CanfdWorker::do_controllerOpened(bool success, const QString &msg)
 void CanfdWorker::do_controllerClosed()
 {
     m_opened = false;
+    m_timer->stop();
     emit canfdClosed();
 }
 
@@ -100,31 +159,75 @@ void CanfdWorker::do_controllerError(const QString &msg)
     emit canfdError(msg);
 }
 
+// 打开 3s 后打一次链路自检：能否收到帧、驱动队列里还有多少、错误计数是多少。
+void CanfdWorker::do_linkSelfCheck()
+{
+    if (!m_opened)
+        return;
+    // 有些固件要等一会儿才把 bus-off 状态报出来，这里再兜一次自动恢复
+    const int fixed = m_controller->recoverBusOff();
+    if (fixed > 0)
+        emit canfdError(QString("检测到 %1 个通道总线关闭，已自动 ResetCAN+StartCAN").arg(fixed));
+    emit canfdError(QString("CAN-FD 链路自检：%1").arg(m_controller->linkDiagnostic()));
+}
+
+// 设备在线检测：连续多次判离线才认账，避免高负载下单次采样误报“掉线”。
+void CanfdWorker::updateConnectionState()
+{
+    if (m_controller->isDeviceOnline()) {
+        m_offlineCount = 0;
+        m_recoverAttempts = 0;
+        if (!m_online) {
+            m_online = true;
+            emit canfdOnlineChanged(true);
+            emit canfdError(QStringLiteral("CAN-FD 设备已恢复在线"));
+        }
+        return;
+    }
+
+    const int confirm = m_config.offlineConfirmCount < 1 ? 1 : m_config.offlineConfirmCount;
+    if (++m_offlineCount < confirm)
+        return;
+
+    if (m_online) {                       // 首次确认掉线，对外发布一次
+        m_online = false;
+        emit canfdOnlineChanged(false);
+        emit canfdError(QString("CAN-FD 设备掉线（ZCAN_IsDeviceOnLine=%1，1/2=在线，3=离线，0=错误）；%2")
+                            .arg(m_controller->deviceOnlineCode())
+                            .arg(m_controller->linkDiagnostic()));
+    }
+
+    if (!m_config.autoRecover)
+        return;
+    if (m_recoverAttempts >= kMaxRecover) {
+        if (m_recoverAttempts == kMaxRecover) {     // 只提示一次
+            ++m_recoverAttempts;
+            emit canfdError(QStringLiteral("CAN-FD 设备掉线，自动重连多次失败，请检查 USB 连接后重新打开"));
+        }
+        return;
+    }
+
+    ++m_recoverAttempts;
+    if (m_controller->restart()) {                // 静默重连：不弹“打开成功”对话框
+        m_offlineCount = 0;
+        m_recoverAttempts = 0;
+        m_online = true;
+        emit canfdError(QStringLiteral("CAN-FD 设备掉线后已自动重连成功"));
+        emit canfdOnlineChanged(true);
+        QTimer::singleShot(kSelfCheckMs, this, &CanfdWorker::do_linkSelfCheck);
+    }
+}
+
 void CanfdWorker::do_poll_timeout()
 {
-    if (!m_opened)      return;                     
+    if (!m_opened)      return;
 
-    // 复用轮询定时器做热插拔检测：按轮询周期分频，约每 1s 检查一次在线状态
-    int divisor = qMax(1, 1000 / m_config.pollIntervalMs);
-    if (++m_activeCheckCount % divisor == 0) {
-        // 热插拔检测
-        bool online = m_controller->isActive();
-        if (online != m_online) {
-            m_online = online;
-            emit canfdOnlineChanged(online);
-        }
-        // 总线错误检测：去重 + 同码 60s 节流（读后清零，非零即报）
-        qint64 now = QDateTime::currentMSecsSinceEpoch();
-        for (int ch = 0; ch < m_controller->channelCount() && ch < 2; ch++) {
-            uint32_t err = m_controller->channelErrorCode(ch);
-            if (err == 0)
-                continue;
-            if (err != m_lastErr[ch] || (now - m_lastErrTime[ch] >= 60000)) {
-                m_lastErr[ch] = err;
-                m_lastErrTime[ch] = now;
-                emit canfdBusError(err, ch);
-            }
-        }
+    // 分频：约每 250ms 采样一次在线状态（不再周期查询通道错误，避免拖累串口链路）
+    const int interval = qMax(1, m_config.pollIntervalMs);
+    ++m_tickCount;
+    if (m_tickCount * interval >= kOnlineCheckMs) {
+        m_tickCount = 0;
+        updateConnectionState();
     }
 
     QList<CanfdFrame> frames;                       // 单次轮询的全部帧
@@ -151,6 +254,7 @@ uint32_t CanfdWorker::txFrameCount()
 {
     return m_controller->txFrameCount();
 }
+
 void CanfdWorker::startSend(const CanfdFrame &base, int count, int intervalMs, bool idInc)
 {
     m_sendTimer->stop();
@@ -166,16 +270,21 @@ void CanfdWorker::startSend(const CanfdFrame &base, int count, int intervalMs, b
     }
 
     if (intervalMs <= 0) {
-        // 间隔 0：立即连发，整批一次发送、一次回显
+        // 间隔 0：立即连发，整批一次发送、一次回显（只回显真正发出去的帧）
         QList<CanfdFrame> sent;
-        while (m_sendRemain > 0)
-            sent.append(sendOneFrame());
+        while (m_sendRemain > 0) {
+            CanfdFrame f;
+            if (sendOneFrame(f))
+                sent.append(f);
+        }
         if (!sent.isEmpty())
             emit framesSent(sent);
     } else {
-        emit framesSent({sendOneFrame()});      // 先发第一帧并回显
+        CanfdFrame f;                               // 先发第一帧并回显
+        if (sendOneFrame(f))
+            emit framesSent({f});
         if (m_sendRemain > 0)
-            m_sendTimer->start(intervalMs);     // 再按间隔继续
+            m_sendTimer->start(intervalMs);         // 再按间隔继续
     }
 }
 
@@ -191,21 +300,26 @@ void CanfdWorker::do_sendTimer_timeout()
         m_sendTimer->stop();
         return;
     }
-    emit framesSent({sendOneFrame()});
+    CanfdFrame f;
+    if (sendOneFrame(f))
+        emit framesSent({f});
     if (m_sendRemain <= 0)
         m_sendTimer->stop();
 }
 
-CanfdFrame CanfdWorker::sendOneFrame()
+bool CanfdWorker::sendOneFrame(CanfdFrame &out)
 {
     CanfdFrame f = m_sendBase;
     f.id = CANFD_MAKE_ID(m_sendId, f.isEff(), 0, 0);
+    bool ok = false;
     if (m_opened) {
-        m_controller->transmit(f.channel, f);
-        f.timestampEpochMs = QDateTime::currentMSecsSinceEpoch();   // 发送时刻的系统时间
+        ok = tryTransmit(f);
+        if (ok)
+            f.timestampEpochMs = QDateTime::currentMSecsSinceEpoch();   // 发送时刻的系统时间
     }
     if (m_idInc)
         m_sendId++;
     m_sendRemain--;
-    return f;
+    out = f;
+    return ok;
 }

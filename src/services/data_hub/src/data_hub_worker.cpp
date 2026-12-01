@@ -353,7 +353,7 @@ void DHubWorker::Private::connectTransports()
 void DHubWorker::Private::setUpgradeMode(bool on)
 {
     m_canUpgradeMode = on;
-    if (m_canfd)  m_canfd->setPollInterval(on ? 3 : 20);
+    if (m_canfd)  m_canfd->setPollInterval(on ? 3 : 5);
 }
 
 DHubWorker::~DHubWorker()
@@ -772,6 +772,7 @@ void DHubWorker::Private::sendLtm(uint8_t type, const QByteArray &data)
     if (m_serialProtocol == Prot_LTM && m_canfd && m_canfd->isActive()) {
         const QByteArray frame = ltmSerial.package(type, data);
         // CAN-FD：直接组装 0x100 帧（64B 分片，不经任何 canfd 协议接口）
+        // 长度合法性（需补齐到 0~8/12/16/.../64）由 canfd 模块统一处理，这里不做假设
         int off = 0;
         while (off < frame.size()) {
             const int chunk = qMin(64, frame.size() - off);
@@ -787,8 +788,13 @@ void DHubWorker::Private::sendLtm(uint8_t type, const QByteArray &data)
         return;
     }
 
-    if (m_ethernetOnline && m_ethernet)
+    if (m_ethernetOnline && m_ethernet) {
         m_ethernet->send(ltmSerial.package(type, data));
+        return;
+    }
+
+    // 三条通道都不可用：必须明确报错，否则用户只会看到"点了没反应"
+    emit hub->canfdError(QStringLiteral("控制台命令未发送：串口未打开、CAN-FD 未就绪（设备不在线或未打开）、网口未连接"));
 }
 
 void DHubWorker::Private::startPeriodSendLtm(uint8_t type, const QByteArray &data, int intervalMs)

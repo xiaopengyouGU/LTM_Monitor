@@ -66,3 +66,18 @@ set_tests_properties(tst_api_channel_write PROPERTIES
     TIMEOUT 15
     ENVIRONMENT "${LTM_TEST_ENVIRONMENT}"
 )
+
+add_executable(tst_api_transport_control tst_api_transport_control.cpp)
+target_link_libraries(tst_api_transport_control
+    PRIVATE
+        api
+        Qt6::Test
+        Qt6::Network
+        Qt6::HttpServer
+)
+
+add_test(NAME tst_api_transport_control COMMAND tst_api_transport_control)
+set_tests_properties(tst_api_transport_control PROPERTIES
+    TIMEOUT 20
+    ENVIRONMENT "${LTM_TEST_ENVIRONMENT}"
+)

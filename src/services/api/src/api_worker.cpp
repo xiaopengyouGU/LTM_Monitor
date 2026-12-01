@@ -1,4 +1,5 @@
 #include "api_worker.h"
+#include "api_worker_private.h"
 
 #include <QHostAddress>
 #include <QHttpServer>
@@ -13,51 +14,9 @@
 
 #include <algorithm>
 #include <cmath>
-#include <deque>
+#include <utility>
 
-class ApiWorker::Private
-{
-public:
-    struct ChannelState
-    {
-        double time = 0.0;
-        double value = 0.0;
-        quint64 sequence = 0;
-    };
-
-    struct Batch
-    {
-        quint64 sequence = 0;
-        QList<ChannelData> channels;
-    };
-
-    explicit Private(ApiWorker *owner) : owner(owner) {}
-
-    void setupRoutes(QHttpServer *server);
-    QHttpServerResponse health() const;
-    QHttpServerResponse latest(const QHttpServerRequest &request) const;
-    QHttpServerResponse data(const QHttpServerRequest &request) const;
-    QHttpServerResponse channels() const;
-    QHttpServerResponse writeChannelBatch(const QHttpServerRequest &request);
-
-    bool parseChannels(const QUrlQuery &query, QSet<int> *result,
-                       QString *error) const;
-    bool channelWriteAllowed() const;
-    QJsonObject batchJson(const Batch &batch, const QSet<int> &filter) const;
-    QHttpServerResponse json(const QJsonObject &object,
-                             QHttpServerResponse::StatusCode status
-                                 = QHttpServerResponse::StatusCode::Ok) const;
-
-    ApiWorker *owner = nullptr;
-    QHttpServer *server = nullptr;
-    ApiConfig config;
-    std::deque<Batch> batches; // 有界缓存从头部淘汰，避免整段搬移
-    QMap<int, ChannelState> latestChannels;
-    quint64 latestSequence = 0;
-    quint64 droppedBatches = 0;
-    quint16 listenPort = 0;
-};
-
+// 数据查询、Worker 生命周期与路由注册。
 namespace {
 
 QJsonValue finiteNumber(double value)
@@ -65,8 +24,11 @@ QJsonValue finiteNumber(double value)
     return std::isfinite(value) ? QJsonValue(value) : QJsonValue(QJsonValue::Null);
 }
 
-bool parsePositiveUInt(const QUrlQuery &query, const QString &key,
-                       quint64 *value, bool *present, QString *error)
+} // namespace
+
+bool ApiWorker::Private::parsePositiveUInt(
+    const QUrlQuery &query, const QString &key, quint64 *value,
+    bool *present, QString *error) const
 {
     *present = query.hasQueryItem(key);
     if (!*present)
@@ -80,8 +42,6 @@ bool parsePositiveUInt(const QUrlQuery &query, const QString &key,
     *value = parsed;
     return true;
 }
-
-} // namespace
 
 void ApiWorker::Private::setupRoutes(QHttpServer *httpServer)
 {
@@ -103,6 +63,7 @@ void ApiWorker::Private::setupRoutes(QHttpServer *httpServer)
         [this](const QHttpServerRequest &request) {
             return writeChannelBatch(request);
         });
+    registerControlRoutes(httpServer);
 }
 
 QHttpServerResponse ApiWorker::Private::health() const
@@ -114,6 +75,10 @@ QHttpServerResponse ApiWorker::Private::health() const
     response["latest_cursor"] = qint64(latestSequence);
     response["buffered_batches"] = int(batches.size());
     response["dropped_batches"]  = qint64(droppedBatches);
+    response["transport_control_enabled"] = controlAllowed();
+    response["latest_transport_event"] = qint64(latestEventSequence);
+    response["buffered_transport_events"] = int(events.size());
+    response["max_transport_events"] = config.maxTransportEvents;
     return json(response);
 }
 
@@ -344,6 +309,19 @@ QJsonObject ApiWorker::Private::batchJson(const Batch &batch,
     return object;
 }
 
+void ApiWorker::Private::pushEvent(ApiTransportEvent event)
+{
+    if (!server || event.type.isEmpty())
+        return;
+
+    EventRecord record;
+    record.sequence = ++latestEventSequence;
+    record.event = std::move(event);
+    events.push_back(std::move(record));
+    while (int(events.size()) > config.maxTransportEvents)
+        events.pop_front();
+}
+
 QHttpServerResponse ApiWorker::Private::json(const QJsonObject &object, QHttpServerResponse::StatusCode status) const
 {
     QHttpServerResponse response(object, status);
@@ -369,6 +347,8 @@ void ApiWorker::start(const ApiConfig &config)
 
     pimpl->config = config;
     pimpl->config.maxBatches = qMax(1, config.maxBatches);
+    pimpl->config.maxTransportEvents =
+        qBound(16, config.maxTransportEvents, 32768);
 
     auto *server = new QHttpServer(this);
     pimpl->setupRoutes(server);
@@ -429,4 +409,41 @@ void ApiWorker::appendChannelData(const QList<ChannelData> &data)
     if (pimpl->droppedBatches == 1
         || (pimpl->droppedBatches > 0 && pimpl->droppedBatches % 100 == 0))
         emit dataDropped(pimpl->droppedBatches);
+}
+
+void ApiWorker::updateTransportState(
+    const QString &transport, bool online, const QString &message)
+{
+    if (!pimpl->server || transport.isEmpty())
+        return;
+
+    Private::TransportState state;
+    state.online = online;
+    state.message = message;
+    pimpl->transportStates.insert(transport, state);
+
+    ApiTransportEvent event;
+    event.type = QStringLiteral("transport.") + transport;
+    event.message =
+        message.isEmpty() ? (online ? QStringLiteral("online")
+                                    : QStringLiteral("offline"))
+                          : message;
+    pimpl->pushEvent(std::move(event));
+}
+
+void ApiWorker::updateSerialPorts(const QStringList &ports)
+{
+    if (!pimpl->server)
+        return;
+    pimpl->ports = ports;
+
+    ApiTransportEvent event;
+    event.type = QStringLiteral("serial.ports");
+    event.ports = ports;
+    pimpl->pushEvent(std::move(event));
+}
+
+void ApiWorker::appendTransportEvent(ApiTransportEvent event)
+{
+    pimpl->pushEvent(std::move(event));
 }

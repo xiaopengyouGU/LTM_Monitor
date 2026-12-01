@@ -17,12 +17,20 @@ public:
     void start();
     void stop();
     void appendChannelData(const QList<ChannelData> &data);
+    void setTransportState(const QString &transport, bool online,
+                           const QString &message);
+    void setSerialPorts(const QStringList &ports);
+    void appendTransportEvent(ApiTransportEvent event);
     bool isRunning() const { return listening; }
     quint16 listenPort() const { return port; }
 
 signals:
     void startWorker(const ApiConfig &config);
     void channelBatch(const QList<ChannelData> &data);
+    void transportStateChanged(const QString &transport, bool online,
+                               const QString &message);
+    void serialPortsUpdated(const QStringList &ports);
+    void transportEventAdded(ApiTransportEvent event);
 
 private slots:
     void do_serverStarted(bool success, const QString &message, quint16 port);
