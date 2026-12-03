@@ -8,8 +8,8 @@
 
 ## 安装包
 
-当前版本 **v0.5.5**（2026-12-03），安装包见 [**安装包下载**](https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.5)（Windows 64 位，MIT 开源）。
-V0.5.5 扩充 CAN-FD Controller、频谱谐波分析和 Agent 数据注入口，同时清理已不再使用的映射组件。
+当前版本 **v0.5.6**（2026-12-03），安装包见 [**安装包下载**](https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.6)（Windows 64 位，MIT 开源）。
+V0.5.6 修复安装包遗漏 CAN-FD Controller 的问题，并保留 V0.5.5 的 Controller、频谱谐波分析与 Agent 数据注入口更新。
 上位机配置、MCU 接入与二次开发可使用 [**Agent Skills**](documents/LTM-Agent.skills)。
 源码仓库：[Gitee](https://gitee.com/xiaopengyouGU/LTM_Monitor) / [GitHub](https://github.com/xiaopengyouGU/LTM_Monitor)。
 
@@ -17,8 +17,9 @@ V0.5.5 扩充 CAN-FD Controller、频谱谐波分析和 Agent 数据注入口，
 **关于… → 检查更新** 手动检查。确认后程序退出、更新器接管，只下载有变化的组件（通常 2MB 左右），
 不需要重新下载完整安装包。
 
-## 本版要点（V0.5.5）
+## 本版要点（V0.5.6）
 
+- **安装包补齐 CAN-FD Controller**：修正发布脚本，完整打入智嵌物联、创芯科技、PEAK PCAN 与 CANable / CandleLight 插件及厂商 DLL。
 - **CANable / CandleLight**：新增 gs_usb Controller，支持 CAN-FD 80B 时间戳帧和 32→64 位时间戳回绕。
 - **PEAK PCAN**：新增 PCAN-Basic CAN-FD Controller，沿用现有仲裁段/数据段波特率配置。
 - **统一 Controller 能力**：DLC、位时序与单次接收上限收敛到公共层；CANable/PCAN 每次最多接收 64 帧。

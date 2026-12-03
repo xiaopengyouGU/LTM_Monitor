@@ -377,4 +377,4 @@ CMake/CTest 会注入 Qt DLL、Qt 插件和 MinGW 运行环境。核心测试覆
 src/ui_widgets/status_bar/include/status_bar.h
 ```
 
-当前版本为 `0.5.5`。状态栏、在线更新、安装器和 SDK 元数据必须使用同一版本号。
+当前版本为 `0.5.6`。状态栏、在线更新、安装器和 SDK 元数据必须使用同一版本号。
