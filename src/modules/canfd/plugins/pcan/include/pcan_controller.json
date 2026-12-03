@@ -1,0 +1,10 @@
+{
+  "vendor": 2,
+  "name": "PEAK PCAN",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "devices": [
+    { "deviceType": 0, "channels": 1, "name": "PCAN-USB FD（单通道）" },
+    { "deviceType": 1, "channels": 2, "name": "PCAN-USB FD（双通道）" }
+  ]
+}

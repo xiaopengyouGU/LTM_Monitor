@@ -1,0 +1,9 @@
+{
+  "vendor": 3,
+  "name": "CANable",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "devices": [
+    { "deviceType": 0, "channels": 1, "name": "CANable 2.0（gs_usb）" }
+  ]
+}

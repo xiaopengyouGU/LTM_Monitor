@@ -136,6 +136,14 @@ install(TARGETS cxkj_controller
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}/canfd/plugins/cxkj
     LIBRARY DESTINATION ${CMAKE_INSTALL_BINDIR}/canfd/plugins/cxkj
 )
+install(TARGETS pcan_controller
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}/canfd/plugins/pcan
+    LIBRARY DESTINATION ${CMAKE_INSTALL_BINDIR}/canfd/plugins/pcan
+)
+install(TARGETS canable_controller
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}/canfd/plugins/canable
+    LIBRARY DESTINATION ${CMAKE_INSTALL_BINDIR}/canfd/plugins/canable
+)
 
 # 3. 安装每个模块的头文件（直接平铺到 include/ 下，模块间需保证文件名唯一）
 install(DIRECTORY src/modules/chart/include/ DESTINATION include/chart)
@@ -200,6 +208,14 @@ install(FILES
 install(FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/canfd/plugins/cxkj/lib/ControlCANFD.dll
     DESTINATION ${CMAKE_INSTALL_BINDIR}/canfd/plugins/cxkj/lib
+)
+install(FILES
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/canfd/plugins/pcan/lib/PCANBasic.dll
+    DESTINATION ${CMAKE_INSTALL_BINDIR}/canfd/plugins/pcan/lib
+)
+install(FILES
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/canfd/plugins/canable/lib/libusb-1.0.dll
+    DESTINATION ${CMAKE_INSTALL_BINDIR}/canfd/plugins/canable/lib
 )
 # 如果有其他第三方 DLL，同理
 
