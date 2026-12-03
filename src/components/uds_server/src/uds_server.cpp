@@ -217,16 +217,16 @@ void UdsServer::Private::handleResponse(const QByteArray &resp)
 
     switch (state) {
         case Uds_Session:                       // 0x50 02
-            if (sid == 0x50) {
+            if (sid == 0x50 && resp.size() >= 2 && quint8(resp[1]) == UDS_SESSION_PROG) {
                 state = Uds_SecuritySeed;
                 emit uds->progressChanged(0, "安全访问(种子)...");
                 QByteArray req; req.append(char(0x27)); req.append(char(0x01));
                 send(req);
-            } else { finish(false, "会话响应异常"); }
+            } else { return; }        // 迟到的 50 01 等：忽略，等真正的 50 02
             break;
 
         case Uds_SecuritySeed:                  // 0x67 01 + seed（本实现不校验 seed）
-            if (sid == 0x67) {
+            if (sid == 0x67 && resp.size() >= 2 && quint8(resp[1]) == 0x01) {
                 state = Uds_SecurityKey;
                 emit uds->progressChanged(0, "安全访问(密钥)...");
                 QByteArray req;
@@ -235,11 +235,11 @@ void UdsServer::Private::handleResponse(const QByteArray &resp)
                 req.append(char((UDS_KEY >> 8) & 0xFF));    // 密钥 0x005A
                 req.append(char(UDS_KEY & 0xFF));
                 send(req);
-            } else { finish(false, "种子响应异常"); }
+            } else { return; }
             break;
 
         case Uds_SecurityKey:                   // 0x67 02
-            if (sid == 0x67) {
+            if (sid == 0x67 && resp.size() >= 2 && quint8(resp[1]) == 0x02) {
                 state = Uds_RequestDownload;
                 emit uds->progressChanged(0, "请求下载...");
                 QByteArray req;
@@ -249,7 +249,7 @@ void UdsServer::Private::handleResponse(const QByteArray &resp)
                 append_be32(req, appBase);                  // 大端32位发送
                 append_be32(req, quint32(firmware.size()));
                 send(req);
-            } else { finish(false, "密钥响应异常"); }
+            } else { return; }
             break;
 
         case Uds_RequestDownload:               // 0x74
