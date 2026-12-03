@@ -12,22 +12,7 @@
 #  define CANFD_EXPORT Q_DECL_IMPORT
 #endif
 
-#define MIN_POLL_TIME           2     // 最小轮询时间 2ms 
-
-
-// 通道错误位（ZCAN_ReadChannelErrInfo 的 error_code，与厂商 SDK 位定义一致）
-#define CANFD_ERR_CNN_OVERFLOW    0x0001U   // 总线数据溢出
-#define CANFD_ERR_ALARM           0x0002U   // 错误报警（错误计数 >= 96）
-#define CANFD_ERR_PASSIVE         0x0004U   // 错误被动（错误计数 >= 128）
-#define CANFD_ERR_LOSE            0x0008U   // 仲裁丢失
-#define CANFD_ERR_BUS             0x0010U   // 总线错误
-#define CANFD_ERR_BUSOFF          0x0020U   // 总线关闭：通道已停止收发，必须复位通道
-#define CANFD_ERR_RX_OVERFLOW     0x0040U   // 接收缓冲溢出
-
-// 设备状态寄存器位（ZCAN_CHANNEL_STATUS::regStatus，SJA1000 兼容定义）
-#define CANFD_REG_BUSOFF          0x80U     // 总线关闭
-#define CANFD_REG_ERR_PASSIVE     0x40U     // 错误被动
-#define CANFD_REG_ERR_WARNING     0x20U     // 错误报警
+#define MIN_POLL_TIME           3     // 最小轮询时间 3ms
 
 // CAN ID 标志位（与厂商 SDK 保持一致）
 #define CANFD_EFF_FLAG  0x80000000U   // 扩展帧标志
@@ -39,12 +24,6 @@
 #define CANFD_IS_EFF(id) (!!((id) & CANFD_EFF_FLAG))
 #define CANFD_IS_RTR(id) (!!((id) & CANFD_RTR_FLAG))
 #define CANFD_GET_ID(id) ((id) & CANFD_ID_MASK)
-
-// 设备类型（ZCAN_USBCANFD_200U）
-enum CanfdDeviceType { CANFD_DEVICE_USBCANFD_200U = 41 };
-
-// 厂商类型（只决定首选驱动 DLL，设备类型映射与厂商无关）
-enum CanfdVendor { CANFD_VENDOR_CHUANGXIN = 0, CANFD_VENDOR_ZQWL = 1 };
 
 // 协议类型
 enum CanfdProtocol { CANFD_PROTOCOL_CAN = 0, CANFD_PROTOCOL_CANFD = 1 };
@@ -78,9 +57,9 @@ struct CanfdFrame
 struct CanfdConfig
 {
     uint32_t deviceIndex = 0;                      // 设备序号，默认 0
-    int      vendor = CANFD_VENDOR_CHUANGXIN;      // 厂商（优先使用对应的驱动 DLL）
+    int      vendor = -1;                          // Controller 插件标识，由插件目录提供
     QString  driverPath;                          // 可选：显式指定驱动 DLL 路径
-    int      deviceType = CANFD_DEVICE_USBCANFD_200U;
+    int      deviceType = 0;                       // Controller 解释的设备类型
     int      channels = 2;                         // 使用的通道数：1 或 2
     uint32_t abitBaud = 500000;                    // 仲裁段波特率
     uint32_t dbitBaud = 2000000;                   // 数据段波特率（仅 CAN-FD）
@@ -88,12 +67,7 @@ struct CanfdConfig
     bool     resistance[2] = {true, true};         // 终端电阻（每通道）
     bool     customBaud = false;                   // true：使用自定义波特率
     QString  customBaudValue;                      // 自定义波特率字符串，如 "1M,5M"
-    uint8_t  filterMode = 0;                       // 0：不过滤，1：标准帧，2：扩展帧，3：全部
-    uint32_t filterStartId = 0;                    // 滤波起始 ID
-    uint32_t filterEndId = 0x1FFFFFFFU;            // 滤波结束 ID
-    int      pollIntervalMs = 5;                   // 接收轮询周期（ms），1kHz 遥测需要高频率取数
-    bool     autoRecover = true;                   // 总线关闭/掉线后自动复位或重连
-    int      offlineConfirmCount = 3;              // 连续判定离线的采样次数（防抖，见 canfd_worker）
+    int      pollIntervalMs = 20;                  // 普通接收轮询周期（ms）
 };
 
 Q_DECLARE_METATYPE(CanfdFrame)

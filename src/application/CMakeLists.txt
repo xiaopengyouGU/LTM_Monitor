@@ -32,6 +32,9 @@ target_link_libraries(${PROJECT_NAME}
         ${APP_RUNTIME_LIBS}
 )
 
+# Controller 插件不参与链接，但属于应用运行包的一部分。
+add_dependencies(${PROJECT_NAME} zqwl_controller cxkj_controller)
+
 option(APP_BUILD_TESTS "Build application runtime smoke test" OFF)
 if(APP_BUILD_TESTS)
     enable_testing()

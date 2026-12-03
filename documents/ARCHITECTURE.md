@@ -109,7 +109,7 @@ MainWindow 自己拥有主窗口内的 ChartWorkspace、业务 Widget 和 Plugin
 | DataHub 线程 | DataHub、DHubWorker | 协议解析、15ms 通道聚合、发送路由、CAN-FD 缓冲 |
 | Serial 线程 | SerialManager / SerialWorker | 串口打开、读写和端口枚举 |
 | Ethernet 线程 | EthernetManager / EthernetWorker | TCP 连接和字节收发 |
-| CAN-FD 线程 | CanfdManager / CanfdWorker | CAN/CAN-FD 打开、轮询和收发 |
+| CAN-FD 线程 | CanfdManager / CanfdWorker / Controller 插件 | CAN/CAN-FD 打开、轮询和收发 |
 | API Worker 线程 | ApiManager / ApiWorker | HTTP 服务、缓存和游标查询 |
 | Record 工作线程 | RecordService / RecordManager | 日志、数据库异步落盘和日志解析 |
 | Chart 数据线程与 QtConcurrent 线程池 | ChartManager | 导入导出、降采样、FFT 等后台计算 |
@@ -174,18 +174,24 @@ VOFA+ 模式下控制台下发仍为原始串口字节，不添加 LTM 或 Modbu
 - 表格不可见或暂停时不生成表格字符串
 - 图表/API 数据处理先于表格格式化
 
-#### 驱动适配层（`src/modules/canfd`）
+#### Controller 插件层（`src/modules/canfd`）
 
-厂商差异全部收敛在 `CanfdController`，DataHub 及以上不感知具体 DLL：
+`CanfdController` 是同步抽象接口；`CanfdManager` 按配置中的 `vendor` 选择插件，
+`CanfdController::create()` 封装 DLL 加载和卸载，`CanfdWorker` 只持有一个
+`CanfdController` 实例。DataHub 及以上不感知 Controller DLL 或厂商运行库：
 
 - **取数**：每轮无条件 `ZCAN_Receive / ZCAN_ReceiveFD`（单批上限 512 帧）。
   智嵌 `zlgcan.dll` 的 `ZCAN_GetReceiveNum` 恒返回 0，不能作为“有没有帧”的判据。
-- **轮询**：默认 5ms + `Qt::PreciseTimer`。20ms 轮询在 1kHz 遥测下会丢约 96% 样本。
-- **时间戳**：三档单位自适应（epoch 微秒 / epoch 毫秒 / 设备启动后微秒），
-  设备相对时间用首帧校准映射到主机 epoch。
-- **厂商分流**：`IProperty::GetValue` 仅在非智嵌驱动上调用（智嵌返回野指针会崩进程）；
-  `ZCAN_ReadChannelStatus` 运行时探测，缺失时不下发 TEC/REC。
-- **恢复**：打开/重连后自检 bus-off 并 `ResetCAN + StartCAN`；发送失败三级自救。
+- **轮询**：普通采集默认 20ms + `Qt::CoarseTimer`；升级模式切换为 3ms + `Qt::PreciseTimer`。
+  每轮排空驱动缓存，批大小由实际积压帧数决定。
+- **时间戳**：智嵌实际返回主机 epoch 毫秒，转换为微秒；创芯返回设备相对微秒，
+  并用公共基类校准显示用 epoch。
+- **插件契约**：`open/close/transmit/receive` 返回 `QString`，空字符串表示成功；
+  Controller 不发状态信号，所有状态由 `CanfdWorker` 统一上报。
+- **插件目录**：`<应用目录>/canfd/plugins`，不会和顶层应用插件 `plugins` 混用。
+- **厂商隔离**：`plugins/zqwl` 直接使用 `lib/zlgcan.dll`；
+  `plugins/cxkj` 直接使用 `lib/ControlCANFD.dll`，核心模块不再保留公共驱动适配层。
+- **诊断**：约每 1s 查询一次在线状态和通道错误；不自动重连、重启或复位设备。
 
 ### 6.3 时间与聚合
 
@@ -363,7 +369,8 @@ CMake/CTest 会注入 Qt DLL、Qt 插件和 MinGW 运行环境。核心测试覆
 - 协议拆包、粘包、CRC 与 VOFA+ 帧尾
 - DataHub 通道聚合、时间单调性和 CAN-FD 环形缓冲
 - API 游标、缓存压力、Agent 数据入口
-- 插件加载、单实例、导入删除和线程生命周期
+- 应用插件加载、单实例、导入删除和线程生命周期
+- CAN-FD Controller 插件扫描、接口版本、vendor 匹配和独立模块加载
 
 ## 14. 版本
 

@@ -128,11 +128,20 @@ install(TARGETS dynamo
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}/plugins
     LIBRARY DESTINATION ${CMAKE_INSTALL_BINDIR}/plugins
 )
+install(TARGETS zqwl_controller
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}/canfd/plugins/zqwl
+    LIBRARY DESTINATION ${CMAKE_INSTALL_BINDIR}/canfd/plugins/zqwl
+)
+install(TARGETS cxkj_controller
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}/canfd/plugins/cxkj
+    LIBRARY DESTINATION ${CMAKE_INSTALL_BINDIR}/canfd/plugins/cxkj
+)
 
 # 3. 安装每个模块的头文件（直接平铺到 include/ 下，模块间需保证文件名唯一）
 install(DIRECTORY src/modules/chart/include/ DESTINATION include/chart)
 install(DIRECTORY src/modules/serial/include/ DESTINATION include/serial)
 install(DIRECTORY src/modules/canfd/include/ DESTINATION include/canfd)
+install(FILES src/modules/canfd/README.md DESTINATION include/canfd)
 install(DIRECTORY src/modules/ethernet/include/ DESTINATION include/ethernet)
 install(DIRECTORY src/modules/record/include/ DESTINATION include/record)
 install(DIRECTORY src/components/data_map/include/ DESTINATION include/data_map)
@@ -179,13 +188,18 @@ if(EXISTS ${SQLDRIVERS_DIR})
     )
 endif()
 
-# chart 运行时依赖 qcustomplot.dll，canfd 运行时依赖 ControlCANFD.dll，
-# 都必须与可执行文件同目录，否则程序启动报缺 DLL
+# chart 运行时依赖 qcustomplot.dll；CAN-FD 厂商 DLL 随各自 Controller 插件包部署。
 install(FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/chart/third_party/QCustomPlot/qcustomplot.dll
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/canfd/third_party/zcan/lib/ControlCANFD.dll
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/canfd/third_party/zcan/lib/zlgcan.dll
     DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+install(FILES
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/canfd/plugins/zqwl/lib/zlgcan.dll
+    DESTINATION ${CMAKE_INSTALL_BINDIR}/canfd/plugins/zqwl/lib
+)
+install(FILES
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/canfd/plugins/cxkj/lib/ControlCANFD.dll
+    DESTINATION ${CMAKE_INSTALL_BINDIR}/canfd/plugins/cxkj/lib
 )
 # 如果有其他第三方 DLL，同理
 

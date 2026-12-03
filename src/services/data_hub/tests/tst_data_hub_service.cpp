@@ -43,6 +43,7 @@ void DHubServiceTest::startsAndStopsOwnedTransports()
     QString error;
     QVERIFY2(runtime.start(&error), qPrintable(error));
     QTRY_VERIFY_WITH_TIMEOUT(portsSpy.count() > 0, 2000);
+    QTRY_COMPARE_WITH_TIMEOUT(runtime.canfdControllers().size(), 2, 2000);
     runtime.stop();
 }
 

@@ -11,6 +11,7 @@ target_include_directories(tst_data_hub_service PRIVATE
 target_link_libraries(tst_data_hub_service
     PRIVATE data_hub protocol canfd Qt6::Test Qt6::Core
 )
+add_dependencies(tst_data_hub_service zqwl_controller cxkj_controller)
 
 add_test(NAME tst_data_hub_service COMMAND tst_data_hub_service)
 

@@ -3,47 +3,77 @@
 
 #include <QList>
 #include <QObject>
+#include <QString>
+
 #include "canfd_def.h"
 
-// CAN-FD 控制器：厂商 SDK 的唯一封装层（领域级接口）。
-// 后续移植其他厂商驱动时，只需修改本类，Worker / Manager 无需任何改动。
-class CANFD_EXPORT CanfdController : public QObject
+#define CANFD_CONTROLLER_API_VERSION 1
+#define CanfdController_iid "com.ltm.monitor.canfd.controller/1.0"
+
+struct CanfdDeviceInfo
 {
-    Q_OBJECT
+    int     deviceType = 0;
+    int     channels = 1;
+    QString name;
+};
+
+struct CanfdControllerInfo
+{
+    int                     vendor = -1;
+    QString                 displayName;
+    QString                 version;
+    QString                 filePath;
+    QList<CanfdDeviceInfo>  devices;
+};
+
+Q_DECLARE_METATYPE(CanfdDeviceInfo)
+Q_DECLARE_METATYPE(QList<CanfdDeviceInfo>)
+Q_DECLARE_METATYPE(CanfdControllerInfo)
+Q_DECLARE_METATYPE(QList<CanfdControllerInfo>)
+
+// Controller 抽象基类：统一插件加载、版本和包目录；厂商实现只负责硬件操作。
+class CanfdController : public QObject
+{
 public:
-    explicit CanfdController(QObject *parent = nullptr);
-    ~CanfdController();
+    virtual ~CanfdController() = default;
 
-    bool open(const CanfdConfig &config);               // 打开设备、属性配置、初始化并启动通道
-    void close();                                       // 关闭设备
-    bool isOpen() const;
-    int  channelCount() const;
-    bool isActive() const;                              // 设备是否在线（USB 链路）
-    bool isDeviceOnline() const;                        // 仅查询 ZCAN_IsDeviceOnLine，不做其它判断
-    int  deviceOnlineCode() const;                      // ZCAN_IsDeviceOnLine 原始返回值（诊断用）
-    QString driverPath() const;                         // 实际加载的驱动 DLL 路径（诊断用）
-    bool restart();                                     // 按上次配置关闭并重新打开（掉线重连，静默不打扰 UI）
-    bool resetChannel(int channel);                     // 复位并重启通道（总线关闭后唯一恢复手段）
-    int  recoverBusOff();                               // 通道处于 bus-off(0x20) 时自动 ResetCAN+StartCAN，返回恢复个数
-    uint32_t rxFrameCount() const;                      // 自打开累计接收帧数
-    uint32_t txFrameCount() const;                      // 自打开累计发送帧数
-    uint32_t channelErrorCode(int channel) const;       // 读取通道错误码（读后清零），0 = 无错误
-    bool channelStatus(int channel, uint8_t &tec, uint8_t &rec, uint8_t &regStatus) const; // 错误计数器
-    QString  deviceInfo() const;                        // 设备信息：硬件型号 + 序列号
-    QString  configSummary() const;                     // 实际生效的波特率等配置摘要（诊断用）
+    // 加载并校验 Controller 插件；返回对象同时负责插件 DLL 生命周期。
+    static CanfdController *create(const QString &filePath, int expectedVendor, QString &error);
 
-    bool transmit(uint8_t channel, const CanfdFrame &frame, bool quiet = false);   // 发送一帧，自动区分 CAN/CAN-FD
-    int  receive(int channel, QList<CanfdFrame> &frames);      // 读取该通道的所有帧
-    QString linkDiagnostic();                           // 链路自检摘要（在线码/累计收发/各通道待收/错误计数）
+    quint32 apiVersion() const;
+    int vendor() const;
 
-signals:
-    void opened(bool success, const QString &msg);
-    void closed();
-    void errorOccurred(const QString &msg);
+    // QPluginLoader 的路径由 Worker 注入，Controller 用它定位随包厂商运行时 DLL。
+    void setPackageDirectory(const QString &directory);
+
+    virtual QString open(const CanfdConfig &config) = 0;
+    virtual QString close() = 0;
+    virtual bool isOpen() const = 0;
+    virtual bool isActive() = 0;
+    virtual int channelCount() const = 0;
+
+    virtual QString transmit(const CanfdFrame &frame) = 0;
+    virtual QString receive(int channel, QList<CanfdFrame> &frames) = 0;
+
+    virtual uint32_t channelErrorCode(int channel) = 0;
+    virtual QString deviceInfo() const = 0;
+
+protected:
+    // 校验长度，并原地补齐 CAN-FD 数据到合法 DLC。
+    static QString preparePayload(CanfdFrame &frame);
+
+    // 设备相对微秒只在首次调用时校准到主机 epoch 毫秒。
+    qint64 deviceUsToEpochMs(qint64 timestampUs);
+    void resetEpochCalibration();
+
+    explicit CanfdController(int vendor, QObject *parent = nullptr);
+    QString packageDirectory() const;
 
 private:
-    class Private;
-    Private *pimpl;
+    int m_vendor = -1;
+    QString m_packageDirectory;
+    qint64 m_epochOffsetMs = 0;
+    bool m_deviceOffsetReady = false;
 };
 
 #endif // CANFD_CONTROLLER_H

@@ -1,7 +1,8 @@
 #ifndef CANFD_H
 #define CANFD_H
 
-// CAN-FD 框架统一入口：包含数据定义与管理器
+// CAN-FD 模块统一入口：数据定义、Controller 插件契约与管理器
+#include "canfd_controller.h"
 #include "canfd_manager.h"
 #include "canfd_def.h"
 

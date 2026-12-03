@@ -204,7 +204,7 @@ QHttpServerResponse ApiWorker::Private::openCanfd(
         return json({{"error", error}}, QHttpServerResponse::StatusCode::BadRequest);
 
     DHubCanfdConfig config;
-    config.vendor = object.value(QStringLiteral("vendor")).toInt(0);
+    config.vendor = object.value(QStringLiteral("vendor")).toInt(-1);
     config.deviceType = object.value(QStringLiteral("device_type")).toInt(0);
     config.channels = object.value(QStringLiteral("channels")).toInt(1);
     config.abitBaud = quint32(object.value(QStringLiteral("abit_baud")).toDouble(500000));

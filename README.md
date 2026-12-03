@@ -29,14 +29,14 @@
 
 ## V0.5.3 要点（CAN-FD 取数链路）
 
-- **CAN-FD 取数频率**：轮询 20ms → 5ms，并把轮询定时器从 `CoarseTimer` 改为 `PreciseTimer`
-  （Windows 默认 15.6ms 定时精度会把 5ms 拉长）。1kHz 遥测下，曲线从“每 45ms 一个点”恢复为“每 1ms 一个点”。
-- **时间戳单位自适应**：兼容三种驱动口径（epoch 微秒 / epoch 毫秒 / 设备启动后微秒），
-  修复曲线被压成一条竖线的问题。
-- **掉线与自愈**：打开/重连后自动 `ResetCAN + StartCAN`；发送失败三级自救（重发 → 复位通道 → 整机重开）；
-  在线判定加防抖，掉线不再弹模态框。
-- **跨厂商兼容**：智嵌 `zlgcan.dll`（`GetReceiveNum` 恒 0、`GetValue` 返回野指针、未导出
-  `ZCAN_ReadChannelStatus`）与创芯 `ControlCANFD.dll` 按 `vendor` 分流，互不影响。
+- **CAN-FD 取数策略**：普通采集使用 `20ms + CoarseTimer`；升级模式使用 `3ms + PreciseTimer`。
+  每轮排空驱动接收缓存，1kHz 遥测仍保留完整的 1ms 样本间隔。
+- **时间戳归一化**：智嵌实际返回主机 epoch 毫秒，转换为微秒；创芯返回设备相对微秒，
+  由 Controller 基类校准显示用 epoch。
+- **在线诊断**：约每 1s 检查一次设备在线状态和通道错误；不自动重连、不自动重启设备、
+  不自动复位通道，恢复由用户重新打开设备完成。
+- **跨厂商兼容**：`CanfdController` 是插件接口，`vendor` 选择对应 Controller
+  插件；周立功与创芯适配分别直接调用自己的厂商运行库。
 
 详情见 [Agent Skills · CAN-FD](documents/LTM-Agent.skills) 一节。
 

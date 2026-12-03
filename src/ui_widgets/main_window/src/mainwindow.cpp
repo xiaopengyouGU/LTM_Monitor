@@ -73,6 +73,9 @@ public:
     void doCanfdOnlineChanged(bool online);
     void doCanfdBusError(quint32 errorCode, int channel);
     void doCanfdDropped(int dropped, quint64 total);
+    void applyCanfdControllers(
+        const QList<DHubCanfdControllerInfo> &controllers);
+    void applyCanfdDevices();
     void doEthernetOpened(bool success, const QString &message);
     void doEthernetClosed();
     void doEthernetError(const QString &message);
@@ -123,6 +126,7 @@ public:
     UpdateChecker *updateChecker = nullptr;
 
     qint64 canfdDropLastShowMs = 0;
+    QList<DHubCanfdControllerInfo> canfdControllers;
     bool checkByUser = false;
 };
 
@@ -545,6 +549,14 @@ void MainWindow::Private::connectDataHub()
             [this](quint32 code, int channel) { doCanfdBusError(code, channel); });
     connect(dataHub, &DataHub::canfdDropped, main,
             [this](int dropped, quint64 total) { doCanfdDropped(dropped, total); });
+    connect(dataHub, &DataHub::canfdControllersChanged, main,
+            [this](const QList<DHubCanfdControllerInfo> &controllers) {
+                applyCanfdControllers(controllers);
+            });
+    connect(ui->comboVendor,
+            QOverload<int>::of(&QComboBox::currentIndexChanged),
+            main, [this](int) { applyCanfdDevices(); });
+    applyCanfdControllers(dataHub->canfdControllers());
 
     connect(dataHub, &DataHub::ethernetOpened, main,
             [this](bool ok, const QString &message) { doEthernetOpened(ok, message); });
@@ -593,6 +605,60 @@ void MainWindow::Private::connectDataHub()
         connect(dataHub, &DataHub::consoleTextReady,
                 consoleWidget, &ConsoleWidget::appendText);
     }
+}
+
+void MainWindow::Private::applyCanfdControllers(
+    const QList<DHubCanfdControllerInfo> &controllers)
+{
+    const int previousVendor = ui->comboVendor->currentData().toInt();
+    canfdControllers = controllers;
+
+    QSignalBlocker blocker(ui->comboVendor);
+    ui->comboVendor->clear();
+    for (const DHubCanfdControllerInfo &controller : controllers)
+        ui->comboVendor->addItem(controller.displayName, controller.vendor);
+    if (controllers.isEmpty())
+        ui->comboVendor->addItem(QStringLiteral("未发现 Controller"), -1);
+
+    int targetIndex = ui->comboVendor->findData(previousVendor);
+    if (targetIndex < 0)
+        targetIndex = 0;
+    ui->comboVendor->setCurrentIndex(targetIndex);
+    applyCanfdDevices();
+}
+
+void MainWindow::Private::applyCanfdDevices()
+{
+    const int vendor = ui->comboVendor->currentData().toInt();
+    const DHubCanfdControllerInfo *selected = nullptr;
+    for (const DHubCanfdControllerInfo &controller : canfdControllers) {
+        if (controller.vendor == vendor) {
+            selected = &controller;
+            break;
+        }
+    }
+
+    const int previousDevice = ui->comboIndex->currentData().toInt();
+    QSignalBlocker blocker(ui->comboIndex);
+    ui->comboIndex->clear();
+    if (!selected || selected->devices.isEmpty()) {
+        ui->comboIndex->addItem(QStringLiteral("无可用设备"), -1);
+        ui->btnCanfd->setEnabled(false);
+        return;
+    }
+
+    for (int i = 0; i < selected->devices.size(); ++i)
+        ui->comboIndex->addItem(selected->devices.at(i).name, i);
+
+    int targetIndex = 0;
+    for (int i = 0; i < selected->devices.size(); ++i) {
+        if (selected->devices.at(i).deviceType == previousDevice) {
+            targetIndex = i;
+            break;
+        }
+    }
+    ui->comboIndex->setCurrentIndex(targetIndex);
+    ui->btnCanfd->setEnabled(true);
 }
 
 void MainWindow::Private::logMessage(int level, const QString &message)
@@ -820,13 +886,19 @@ void MainWindow::Private::onBtnCanfd()
     if (!dataHub) return;
     if (ui->btnCanfd->text() == "打开CAN-FD") {
         DHubCanfdConfig config;
-        config.vendor = ui->comboVendor->currentIndex();
-        static const int deviceTypes[] = {41, 42, 4, 3};
-        static const int channelCounts[] = {2, 1, 2, 1};
-        const int selection = ui->comboIndex->currentIndex();
-        if (selection >= 0 && selection < 4) {
-            config.deviceType = deviceTypes[selection];
-            config.channels = channelCounts[selection];
+        config.vendor = ui->comboVendor->currentData().toInt();
+        const int deviceIndex = ui->comboIndex->currentData().toInt();
+        for (const DHubCanfdControllerInfo &controller : canfdControllers) {
+            if (controller.vendor != config.vendor
+                || deviceIndex < 0
+                || deviceIndex >= controller.devices.size()) {
+                continue;
+            }
+            const DHubCanfdDeviceInfo &device =
+                controller.devices.at(deviceIndex);
+            config.deviceType = device.deviceType;
+            config.channels = device.channels;
+            break;
         }
         config.abitBaud = parseCanfdBaud(ui->comboCanBaud->currentText());
         config.dbitBaud = parseCanfdBaud(ui->comboCanfdBaud->currentText());

@@ -67,6 +67,25 @@ CanfdFrame toNativeFrame(const DHubCanfdFrame &frame)
     return result;
 }
 
+QList<DHubCanfdControllerInfo> toServiceControllers(
+    const QList<CanfdControllerInfo> &controllers)
+{
+    QList<DHubCanfdControllerInfo> result;
+    result.reserve(controllers.size());
+    for (const CanfdControllerInfo &controller : controllers) {
+        DHubCanfdControllerInfo item;
+        item.vendor = controller.vendor;
+        item.displayName = controller.displayName;
+        item.version = controller.version;
+        for (const CanfdDeviceInfo &device : controller.devices) {
+            item.devices.append(
+                {device.deviceType, device.channels, device.name});
+        }
+        result.append(item);
+    }
+    return result;
+}
+
 DHubCanfdFrameRow toFrameRow(const CanfdFrame &frame, bool isTx)
 {
     static const QString dlcText[16] = {
@@ -253,6 +272,12 @@ DHubWorker::DHubWorker(QObject *parent) : QObject(parent), pimpl(new Private(thi
     qRegisterMetaType<QList<ChannelData>>("QList<ChannelData>");
     qRegisterMetaType<DHubSerialConfig>("DHubSerialConfig");
     qRegisterMetaType<DHubCanfdConfig>("DHubCanfdConfig");
+    qRegisterMetaType<DHubCanfdDeviceInfo>("DHubCanfdDeviceInfo");
+    qRegisterMetaType<QList<DHubCanfdDeviceInfo>>(
+        "QList<DHubCanfdDeviceInfo>");
+    qRegisterMetaType<DHubCanfdControllerInfo>("DHubCanfdControllerInfo");
+    qRegisterMetaType<QList<DHubCanfdControllerInfo>>(
+        "QList<DHubCanfdControllerInfo>");
     qRegisterMetaType<DHubEthernetConfig>("DHubEthernetConfig");
     qRegisterMetaType<DHubCanfdFrame>("DHubCanfdFrame");
     qRegisterMetaType<QList<DHubCanfdFrame>>("QList<DHubCanfdFrame>");
@@ -338,6 +363,12 @@ void DHubWorker::Private::connectTransports()
     QObject::connect(m_canfd, &CanfdManager::canfdError,  hub, &DHubWorker::notifyCanfdError);
     QObject::connect(m_canfd, &CanfdManager::canfdOnlineChanged, hub, &DHubWorker::notifyCanfdOnlineChanged);
     QObject::connect(m_canfd, &CanfdManager::canfdBusError, hub, &DHubWorker::notifyCanfdBusError);
+    QObject::connect(
+        m_canfd, &CanfdManager::controllersChanged, hub,
+        [this](const QList<CanfdControllerInfo> &controllers) {
+            hub->notifyCanfdControllersChanged(
+                toServiceControllers(controllers));
+        });
 
     QObject::connect(m_ethernet, &EthernetManager::ethernetDataUpdated, hub, &DHubWorker::do_ethernetDataUpdated);
     QObject::connect(m_ethernet, &EthernetManager::ethernetOnlineChanged,
@@ -353,7 +384,7 @@ void DHubWorker::Private::connectTransports()
 void DHubWorker::Private::setUpgradeMode(bool on)
 {
     m_canUpgradeMode = on;
-    if (m_canfd)  m_canfd->setPollInterval(on ? 3 : 5);
+    if (m_canfd)  m_canfd->setPollInterval(on ? 3 : 20);
 }
 
 DHubWorker::~DHubWorker()
@@ -508,6 +539,21 @@ void DHubWorker::closeCanfd()
     });
 }
 
+QList<DHubCanfdControllerInfo> DHubWorker::canfdControllers() const
+{
+    return pimpl->m_canfd
+        ? toServiceControllers(pimpl->m_canfd->controllers())
+        : QList<DHubCanfdControllerInfo>{};
+}
+
+void DHubWorker::rescanCanfdControllers()
+{
+    runInHubThread(this, [this]() {
+        if (pimpl->m_canfd)
+            pimpl->m_canfd->rescanControllers();
+    });
+}
+
 void DHubWorker::openEthernet(const DHubEthernetConfig &config)
 {
     runInHubThread(this, [=]() {
@@ -597,6 +643,11 @@ void DHubWorker::notifyCanfdClosed() { emit canfdClosed(); }
 void DHubWorker::notifyCanfdError(const QString &message) { emit canfdError(message); }
 void DHubWorker::notifyCanfdOnlineChanged(bool online) { emit canfdOnlineChanged(online); }
 void DHubWorker::notifyCanfdBusError(quint32 errorCode, int channel) { emit canfdBusError(errorCode, channel); }
+void DHubWorker::notifyCanfdControllersChanged(
+    const QList<DHubCanfdControllerInfo> &controllers)
+{
+    emit canfdControllersChanged(controllers);
+}
 void DHubWorker::notifyEthernetOpened(bool success, const QString &message) { emit ethernetOpened(success, message); }
 void DHubWorker::notifyEthernetClosed() { emit ethernetClosed(); }
 void DHubWorker::notifyEthernetError(const QString &message) { emit ethernetError(message); }

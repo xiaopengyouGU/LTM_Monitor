@@ -35,6 +35,7 @@ def run_cmake_configure(build_type="Debug", with_tests=False):
             "-DDATA_HUB_BUILD_TESTS=ON",
             "-DAPI_BUILD_TESTS=ON",
             "-DCHART_BUILD_TESTS=ON",
+            "-DCANFD_BUILD_TESTS=ON",
             "-DCHART_DIALOG_BUILD_TESTS=ON",
             "-DIMAGE_DISPLAY_BUILD_TESTS=ON",
             "-DJLINK_BUILD_TESTS=ON",

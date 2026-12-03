@@ -1,0 +1,12 @@
+{
+  "vendor": 1,
+  "name": "智嵌物联",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "devices": [
+    { "deviceType": 41, "channels": 2, "name": "UCANFD-200" },
+    { "deviceType": 42, "channels": 1, "name": "UCANFD-100" },
+    { "deviceType": 4, "channels": 2, "name": "UCAN-200" },
+    { "deviceType": 3, "channels": 1, "name": "UCAN-100" }
+  ]
+}

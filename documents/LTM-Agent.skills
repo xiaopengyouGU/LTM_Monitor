@@ -211,11 +211,22 @@ config/chart_dialog.json
 
 | 厂商 | 驱动 DLL | 设备类型 |
 |---|---|---|
-| 智嵌物联 | `zlgcan.dll`（USB CDC 虚拟串口） | 41=UCANFD-200（2 通道）/ 42=UCANFD-100（1 通道） |
-| 创芯科技 | `ControlCANFD.dll`（USB 驱动 + DeviceIoControl） | 同上 |
+| 智嵌物联 | `zqwl_controller.dll` → `lib/zlgcan.dll` | 41=UCANFD-200（2 通道）/ 42=UCANFD-100（1 通道） |
+| 创芯科技 | `cxkj_controller.dll` → `lib/ControlCANFD.dll` | 同上 |
 
-厂商下拉只决定**优先加载哪个 DLL**，加载失败会回退到另一个；切换厂商时 `open()` 会重新加载对应
-DLL（`vendor` 与 `driverPath` 都参与配置比较），不会误复用旧会话。
+`vendor` 就是 Controller 插件标识，不支持自动回退到另一家 DLL。运行目录：
+
+```text
+<应用目录>/canfd/plugins/zqwl/
+  zqwl_controller.dll
+  lib/zlgcan.dll
+<应用目录>/canfd/plugins/cxkj/
+  cxkj_controller.dll
+  lib/ControlCANFD.dll
+```
+
+Controller 是同步抽象接口，`open/close/transmit/receive` 返回空字符串表示成功；
+Controller 不发送状态信号，所有打开、关闭、错误和在线状态由 `CanfdWorker` 统一上报。
 
 #### 智嵌 `zlgcan.dll` v1.1.15 的四个已知问题（已在模块内规避）
 
@@ -223,20 +234,19 @@ DLL（`vendor` 与 `driverPath` 都参与配置比较），不会误复用旧会
 |---|---|---|
 | 永远收不到帧 | `ZCAN_GetReceiveNum` 恒返回 0，旧代码“有数才读” | 改为每轮**无条件** `ZCAN_Receive/ReceiveFD`，单批上限 512 帧 |
 | 打印配置即崩进程 | `IProperty::GetValue` 返回野指针 | 按厂商禁用回读（仅智嵌），只用 `SetValue` |
-| TEC/REC 永远是 0 | 该版本未导出 `ZCAN_ReadChannelStatus` | 运行时探测，缺失时标记“不支持”，不伪造 0 |
 | `close → open` 后一帧都收不到（错误码仍为 `0x0`） | 驱动 USB 上行流死掉，`ResetCAN` 救不了 | 打开复用守卫（配置未变不重开）；彻底恢复需**重新插拔 USB** 或重启进程 |
 
 #### 采数与轮询
 
-- 默认轮询 `5ms` + `Qt::PreciseTimer`。1kHz 遥测在 5ms 轮询下每轮约 5 帧，余量充足；
-  20ms 轮询 + `CoarseTimer`（Windows 15.6ms 精度）会丢掉约 96% 样本，表现为曲线只有稀疏点。
-- 判据：`GET /api/v1/data` 里每批的 `times` 数组长度应≈40~50、相邻样本间隔 **1.00ms**；
-  若每批只有 1 个样本、批间隔 40~60ms，说明取数太慢。
+- 普通采集使用 `20ms + Qt::CoarseTimer`；升级模式才切换为 `3ms + Qt::PreciseTimer`。
+  每轮读取会排空驱动缓存，因此 1kHz 遥测仍可保持 **1.00ms** 的样本间隔。
+- 判据：`GET /api/v1/data` 里每批 `times` 数组长度约等于一个轮询周期内的样本数，
+  相邻样本间隔应为 **1.00ms**；批长度本身不是丢样本判据。
 
-#### 总线关闭（bus-off）自愈
+#### 总线关闭（bus-off）诊断
 
-- 上位机侧：打开/重连后自检通道错误码，为 `0x20` 时自动 `ResetCAN + StartCAN`；发送失败时
-  三级自救（重发 → 复位通道 → 整机重开）。
+- 上位机侧约每 1s 检查一次在线状态和通道错误；不自动重连、不自动重启设备，
+  也不自动复位通道。恢复由用户重新打开设备或处理 USB/总线问题完成。
 - 下位机侧：`ltm_canfd_check()` 每次调用都会检查 `FDCAN_GetProtocolStatus`，bus-off 时清
   `CCCR.INIT` 重新入网（N32H473 HAL 的 `canfd_check_bus_off()`），恢复次数可用
   `ltm_canfd_check(4, &n)` 读取。

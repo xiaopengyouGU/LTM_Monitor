@@ -24,6 +24,8 @@ public slots:
     void closeSerial();
     void openCanfd(const DHubCanfdConfig &config);
     void closeCanfd();
+    QList<DHubCanfdControllerInfo> canfdControllers() const;
+    void rescanCanfdControllers();
     void openEthernet(const DHubEthernetConfig &config);
     void closeEthernet();
     void setCanfdTableVisible(bool visible);
@@ -63,6 +65,8 @@ signals:
     void canfdError(const QString &message);
     void canfdOnlineChanged(bool online);
     void canfdBusError(quint32 errorCode, int channel);
+    void canfdControllersChanged(
+        const QList<DHubCanfdControllerInfo> &controllers);
     void canfdDropped(int dropped, quint64 total);
     void ethernetOpened(bool success, const QString &message);
     void ethernetClosed();

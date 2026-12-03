@@ -20,6 +20,9 @@ public:
     ~Private();
     void start();
     void stop();
+    void setPluginDirectory(const QString &directory);
+    void rescanControllers();
+    QList<CanfdControllerInfo> controllerList() const;
     void open(const CanfdConfig &config);
     void close();
     void send(const CanfdFrame &frame);
@@ -31,13 +34,12 @@ public:
     uint32_t txFrameCount();
 
 signals:
-    void openCanfd(const CanfdConfig &config);
+    void openCanfd(const CanfdConfig &config, const QString &controllerFile);
     void closeCanfd();
     void sendCanfd(const CanfdFrame &frame);
     void sendBatchCanfd(const CanfdFrame &base, int count, int intervalMs, bool idInc);
     void stopSendCanfd();
     void setPollIntervalCanfd(int ms);
-
 private slots:
     void do_canfdDataUpdated(const QList<CanfdFrame> &frames);
     void do_canfdOpened(bool success, const QString &msg);
@@ -48,9 +50,13 @@ private slots:
     void do_canfdBusError(uint32_t errCode, int channel);
 
 private:
-    CanfdManager *m_manager = nullptr;
+    void scanControllers();
+
+    CanfdManager *m_manager   = nullptr;
     QThread      *data_thread = nullptr;
-    CanfdWorker  *m_worker  = nullptr;
+    CanfdWorker  *m_worker    = nullptr;
+    QString       pluginDirectory;
+    QList<CanfdControllerInfo> controllers;
 };
 
 #endif // CANFD_MANAGER_PRIVATE_H

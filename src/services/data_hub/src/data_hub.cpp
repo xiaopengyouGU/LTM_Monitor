@@ -32,6 +32,8 @@ DataHub::DataHub(QObject *parent) : QObject(parent), pimpl(new Private)
     connect(pimpl->hub, &DHubWorker::canfdError,   this, &DataHub::canfdError);
     connect(pimpl->hub, &DHubWorker::canfdOnlineChanged, this, &DataHub::canfdOnlineChanged);
     connect(pimpl->hub, &DHubWorker::canfdBusError,  this, &DataHub::canfdBusError);
+    connect(pimpl->hub, &DHubWorker::canfdControllersChanged,
+            this, &DataHub::canfdControllersChanged);
     connect(pimpl->hub, &DHubWorker::canfdDropped,   this, &DataHub::canfdDropped);
     connect(pimpl->hub, &DHubWorker::ethernetOpened, this, &DataHub::ethernetOpened);
     connect(pimpl->hub, &DHubWorker::ethernetClosed, this, &DataHub::ethernetClosed);
@@ -124,6 +126,26 @@ void DataHub::closeCanfd()
     DHubWorker *hub = pimpl->hub;
     QMetaObject::invokeMethod(hub, [hub]() { hub->closeCanfd(); },
                               Qt::QueuedConnection);
+}
+
+QList<DHubCanfdControllerInfo> DataHub::canfdControllers() const
+{
+    QList<DHubCanfdControllerInfo> result;
+    if (pimpl->thread->isRunning()) {
+        DHubWorker *hub = pimpl->hub;
+        QMetaObject::invokeMethod(
+            hub, &DHubWorker::canfdControllers,
+            Qt::BlockingQueuedConnection, &result);
+    }
+    return result;
+}
+
+void DataHub::rescanCanfdControllers()
+{
+    DHubWorker *hub = pimpl->hub;
+    QMetaObject::invokeMethod(
+        hub, [hub]() { hub->rescanCanfdControllers(); },
+        Qt::QueuedConnection);
 }
 
 void DataHub::openEthernet(const DHubEthernetConfig &config)
