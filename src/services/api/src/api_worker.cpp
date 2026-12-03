@@ -63,6 +63,12 @@ void ApiWorker::Private::setupRoutes(QHttpServer *httpServer)
         [this](const QHttpServerRequest &request) {
             return writeChannelBatch(request);
         });
+    httpServer->route(
+        QStringLiteral("/api/v1/channels/samples"),
+        QHttpServerRequest::Method::Post,
+        [this](const QHttpServerRequest &request) {
+            return writeChannelSamples(request);
+        });
     registerControlRoutes(httpServer);
 }
 
@@ -446,4 +452,92 @@ void ApiWorker::updateSerialPorts(const QStringList &ports)
 void ApiWorker::appendTransportEvent(ApiTransportEvent event)
 {
     pimpl->pushEvent(std::move(event));
+}
+
+QHttpServerResponse ApiWorker::Private::writeChannelSamples(
+    const QHttpServerRequest &request)
+{
+    if (!channelWriteAllowed()) {
+        return json({{"error", QStringLiteral("通道写入未启用")}},
+                    QHttpServerResponse::StatusCode::Forbidden);
+    }
+
+    QJsonParseError parseError;
+    const QJsonDocument document =
+        QJsonDocument::fromJson(request.body(), &parseError);
+    if (parseError.error != QJsonParseError::NoError
+        || !document.isObject()) {
+        return json({{"error", QStringLiteral("请求体必须是 JSON 对象")}},
+                    QHttpServerResponse::StatusCode::BadRequest);
+    }
+
+    const QJsonObject object = document.object();
+    const QJsonValue firstValue =
+        object.value(QStringLiteral("first_channel"));
+    const QJsonValue countValue =
+        object.value(QStringLiteral("channel_count"));
+    const QJsonValue timesValue = object.value(QStringLiteral("times"));
+    const QJsonValue valuesValue = object.value(QStringLiteral("values"));
+    const int firstChannel = firstValue.toInt(-1);
+    const int channelCount = countValue.toInt(1);
+    if (!firstValue.isDouble() || std::floor(firstValue.toDouble())
+            != firstValue.toDouble()
+        || !countValue.isDouble() || !timesValue.isArray()
+        || !valuesValue.isArray()) {
+        return json(
+            {{"error", QStringLiteral(
+                           "需要 first_channel、channel_count、times 和 values")}},
+            QHttpServerResponse::StatusCode::BadRequest);
+    }
+    if (firstChannel < 0 || channelCount <= 0
+        || firstChannel + channelCount > MAX_CHANNEL_SIZE) {
+        return json(
+            {{"error", QStringLiteral("通道范围超过 0..%1")
+                           .arg(MAX_CHANNEL_SIZE - 1)}},
+            QHttpServerResponse::StatusCode::BadRequest);
+    }
+
+    const QJsonArray timeArray = timesValue.toArray();
+    const QJsonArray valueArray = valuesValue.toArray();
+    if (timeArray.isEmpty() || timeArray.size() > 10000
+        || valueArray.size() != timeArray.size() * channelCount) {
+        return json(
+            {{"error", QStringLiteral(
+                           "times 必须为 1..10000 项，且 values 长度等于 times×channel_count")}},
+            QHttpServerResponse::StatusCode::BadRequest);
+    }
+
+    QList<double> times;
+    QList<double> values;
+    times.reserve(timeArray.size());
+    values.reserve(valueArray.size());
+    for (const QJsonValue &value : timeArray) {
+        if (!value.isDouble()) {
+            return json({{"error", QStringLiteral("times 只能包含数字")}},
+                        QHttpServerResponse::StatusCode::BadRequest);
+        }
+        times.append(value.toDouble());
+    }
+    for (const QJsonValue &value : valueArray) {
+        if (value.isNull())
+            values.append(qQNaN());
+        else if (value.isDouble())
+            values.append(value.toDouble());
+        else {
+            return json({{"error", QStringLiteral("values 只能包含数字或 null")}},
+                        QHttpServerResponse::StatusCode::BadRequest);
+        }
+    }
+
+    QString sourceId =
+        object.value(QStringLiteral("source_id")).toString().trimmed();
+    if (sourceId.isEmpty())
+        sourceId = QStringLiteral("api.inject");
+    emit owner->channelSamplesReceived(
+        sourceId, firstChannel, channelCount, times, values);
+    return json({{"accepted", true},
+                 {"first_channel", firstChannel},
+                 {"channel_count", channelCount},
+                 {"sample_count", times.size()}},
+                QHttpServerResponse::StatusCode::Accepted);
 }

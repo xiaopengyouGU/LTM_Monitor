@@ -2,6 +2,7 @@
 #include "chart_manager.h"
 #include "data_storage.h"
 #include "qcustomplot.h"
+#include "spectrum_metrics.h"
 
 #include <QApplication>
 #include <QDir>
@@ -42,6 +43,7 @@ private slots:
     void highFrequencyVisibilityKeepsChannelData();
     void dataStorageLatestTime();
     void fftOfSineWave();
+    void analyzesHundredHertzHarmonics();
     void exportImportRoundTrip();
     void exportFailurePath();
 };
@@ -331,6 +333,41 @@ void ChartApiTest::fftOfSineWave()
     QVERIFY(spec.values[peak] > 0.9);                    // 单边谱采用窗函数归一化，峰值应接近 1
     QVERIFY(spec.values[peak] < 1.1);
     QVERIFY(spec.values[0] < spec.values[peak] / 2.0);   // DC 被汉宁窗压住
+}
+
+void ChartApiTest::analyzesHundredHertzHarmonics()
+{
+    ChartManager m(1);
+    const double fs = 5000.0;
+    const int n = 4096;
+    for (int i = 0; i < n; ++i) {
+        const double t = i / fs;
+        m.addData(0, t,
+                  std::sin(2.0 * kPi * 100.0 * t)
+                      + 0.20 * std::sin(2.0 * kPi * 200.0 * t)
+                      + 0.10 * std::sin(2.0 * kPi * 300.0 * t)
+                      + 0.05 * std::sin(2.0 * kPi * 500.0 * t)
+                      + 0.02 * std::sin(2.0 * kPi * 1000.0 * t)
+                      + 0.01 * std::sin(2.0 * kPi * 1300.0 * t));
+    }
+
+    const ChannelData spectrum = m.computeFFT(0, n);
+    const SpectrumHarmonicMetrics metrics =
+        analyzeSpectrumHarmonics(spectrum.times, spectrum.values, 13);
+    QVERIFY(metrics.valid);
+    QCOMPARE(metrics.frequencies.size(), 13);
+    QVERIFY(qAbs(metrics.fundamentalHz - 100.0) < 2.5);
+    QVERIFY(qAbs(metrics.percentages.at(1) - 20.0) < 2.0);
+    QVERIFY(qAbs(metrics.percentages.at(2) - 10.0) < 1.5);
+    QVERIFY(qAbs(metrics.percentages.at(4) - 5.0) < 1.0);
+    QVERIFY(qAbs(metrics.percentages.at(9) - 2.0) < 0.8);
+    QVERIFY(qAbs(metrics.percentages.at(12) - 1.0) < 0.6);
+
+    const double expectedThd =
+        std::sqrt(0.20 * 0.20 + 0.10 * 0.10
+                  + 0.05 * 0.05 + 0.02 * 0.02
+                  + 0.01 * 0.01) * 100.0;
+    QVERIFY(qAbs(metrics.thdPercent - expectedThd) < 2.0);
 }
 
 void ChartApiTest::exportImportRoundTrip()

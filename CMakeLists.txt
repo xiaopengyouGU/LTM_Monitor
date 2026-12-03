@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.19)
-project(LTM_Project VERSION 0.5.4 LANGUAGES CXX)
+project(LTM_Project VERSION 0.5.5 LANGUAGES CXX)
 
 #使用Qt自带的gcc编译器，否则可能出现版本不一致导致的奇怪问题：
 #如：Debug模式下，程序不运行，但是Release模式下程序正常运行
@@ -85,8 +85,6 @@ set(MODULE_TARGETS
     ethernet
     record
     protocol
-    data_map
-    chart_map
     uds_server
     status_bar
     data_hub
@@ -98,7 +96,6 @@ set(MODULE_TARGETS
     log_analysis
     main_window
     canfd_widget
-    map_table
     uds_widget
     # 如果有其他模块，继续添加
 )
@@ -152,9 +149,7 @@ install(DIRECTORY src/modules/canfd/include/ DESTINATION include/canfd)
 install(FILES src/modules/canfd/README.md DESTINATION include/canfd)
 install(DIRECTORY src/modules/ethernet/include/ DESTINATION include/ethernet)
 install(DIRECTORY src/modules/record/include/ DESTINATION include/record)
-install(DIRECTORY src/components/data_map/include/ DESTINATION include/data_map)
 install(DIRECTORY src/components/protocol/include/ DESTINATION include/protocol)
-install(DIRECTORY src/components/chart_map/include/ DESTINATION include/chart_map)
 install(DIRECTORY src/components/uds_server/include/ DESTINATION include/uds_server)
 install(DIRECTORY src/ui_widgets/status_bar/include/ DESTINATION include/status_bar)
 install(FILES
@@ -171,7 +166,6 @@ install(DIRECTORY src/ui_widgets/uds_widget/include/ DESTINATION include/uds_wid
 install(DIRECTORY src/ui_widgets/main_window/include/ DESTINATION include/main_window)
 install(DIRECTORY src/ui_widgets/chart_dialog/include/ DESTINATION include/chart_dialog)
 install(DIRECTORY src/ui_widgets/canfd_widget/include/ DESTINATION include/canfd_widget)
-install(DIRECTORY src/ui_widgets/map_table/include/ DESTINATION include/map_table)
 # 如果有其他模块，继续添加
 
 # 插件 SDK：最小模板、CMake 包、构建脚本与 Agent 说明

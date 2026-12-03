@@ -1,7 +1,11 @@
 #include "chart_controller.h"
 #include "qcustomplot.h"
+#include "spectrum_metrics.h"
 #include <QMenu>
 #include <QMouseEvent>
+#include <QFontDatabase>
+#include <QStringList>
+#include <cmath>
 #include <limits>
 
 // rangeChanged 有重载（单参/双参），统一强转单参版
@@ -105,6 +109,10 @@ private:
     void wireYAxis(QCPAxis *axis);
     void rescaleAllY();
     void rescaleSpectrumY();
+    void createSpectrumBars(QCPAxisRect *rect);
+    void createSpectrumGuides(QCPAxisRect *rect);
+    double updateSpectrumOverlay(const QList<double>& freq, const QList<double>& mag);
+    void syncSpectrumOverlayVisibility();
     QCPAxisRect *measurementRectAt(const QPoint &position) const;
     void startMeasurement(QCPAxisRect *rect);
     void stopMeasurement();
@@ -116,6 +124,8 @@ private:
     ViewType     type = View_Waveform;
     QHash<int, QCPGraph*> graphs;          // 通道号 -> 波形曲线
     QCPGraph*    spectrumGraph = nullptr;  // 频谱曲线（WaveformSpectrum 下半区）
+    QCPBars*     spectrumHarmonics = nullptr;   // 基频与高次谐波柱
+    QCPItemText* spectrumMetrics = nullptr;     // 基频/THD（图例下方）
     QCPCurve*    xyCurve  = nullptr;       // XY 参数曲线（李萨如）
     QList<QCPAxisRect*> quadRects;         // 四宫格：2x2 轴矩形
     QList<QCPGraph*>    quadGraphs;        // 四宫格：每个面板一条曲线
@@ -126,19 +136,20 @@ private:
     QHash<int,bool> m_visible;             // 通道可见性缓存（波形/频谱/XY 共用）
     bool         m_absTime = false;        // true=绝对时间，false=相对时间
     bool         m_autoFollow = true;      // 自动跟随最新（用户拖拽/设范围后置 false）
+    bool         m_spectrumAutoFollow = true;
     bool         m_autoScaleY = true;      // Y 轴自动缩放（独立于 X 跟随）
     bool         m_dataBatching = false;   // true=多通道数据正在批量写入
     bool         m_updatingAxes = false;   // 程序化改轴范围时屏蔽用户交互判定
     QPair<double,double> m_viewRange = {0.0, 0.0};   // 视图显示范围（手动模式时有效）
     bool         m_fullReplotPending = true;         // true=需要整图重绘（首帧/轴范围/外观/布局变化）
+    bool         m_spectrumMetricsValid = false;
     MeasurementState m_measurement;
 };
 
 // ============================================================
 // Private：真实逻辑
 // ============================================================
-ChartController::Private::Private(ChartController *owner, QWidget *parent)
-    : m_owner(owner)
+ChartController::Private::Private(ChartController *owner, QWidget *parent) : m_owner(owner)
 {
     plot = new QCustomPlot(parent);
     // 实时曲线关抗锯齿：折线光栅化开销大降；文字/网格仍走各自的 AA 提示
@@ -190,8 +201,7 @@ ChartController::Private::Private(ChartController *owner, QWidget *parent)
         int nearestDistance = 9;
         for (int i = 0; i < 2; ++i) {
             QCPItemStraightLine *line = m_measurement.lines[i];
-            if (!line)
-                continue;
+            if (!line)  continue;
             const int distance = qAbs(
                 axis->coordToPixel(line->point1->coords().x())
                 - event->pos().x());
@@ -244,9 +254,20 @@ void ChartController::Private::wireXAxis(QCPAxis *axis)
     if (!axis)
         return;
     connect(axis, static_cast<RangeChangedSig>(&QCPAxis::rangeChanged),
-            m_owner, [this](const QCPRange &range) {
+            m_owner, [this, axis](const QCPRange &range) {
         if (m_updatingAxes)
             return;
+        const bool spectrumAxis =
+            (type == View_Spectrum && axis == plot->xAxis)
+            || (specRect && axis == specRect->axis(QCPAxis::atBottom));
+        if (spectrumAxis) {
+            const bool wasAuto = m_spectrumAutoFollow;
+            m_spectrumAutoFollow = false;
+            emit m_owner->rangeChanged(range.lower, range.upper);
+            if (wasAuto)
+                emit m_owner->autoFollowChanged(false);
+            return;
+        }
         m_viewRange = QPair<double, double>(range.lower, range.upper);
         const bool wasAuto = m_autoFollow;
         m_autoFollow = false;
@@ -269,6 +290,43 @@ void ChartController::Private::wireYAxis(QCPAxis *axis)
     });
 }
 
+void ChartController::Private::createSpectrumBars(QCPAxisRect *rect)
+{
+    QCPAxis *keyAxis = rect->axis(QCPAxis::atBottom);
+    QCPAxis *valueAxis = rect->axis(QCPAxis::atLeft);
+
+    spectrumHarmonics = new QCPBars(keyAxis, valueAxis);
+    spectrumHarmonics->setName(QStringLiteral("谐波"));
+    spectrumHarmonics->setPen(QPen(QColor(41, 128, 185), 1));
+    spectrumHarmonics->setBrush(QColor(52, 152, 219, 120));
+    spectrumHarmonics->setAntialiased(false);
+    spectrumHarmonics->setVisible(false);
+}
+
+void ChartController::Private::createSpectrumGuides(QCPAxisRect *rect)
+{
+    QCPAxis *keyAxis = rect->axis(QCPAxis::atBottom);
+    QCPAxis *valueAxis = rect->axis(QCPAxis::atLeft);
+    spectrumMetrics = new QCPItemText(plot);
+    spectrumMetrics->setClipToAxisRect(true);
+    spectrumMetrics->setClipAxisRect(rect);
+    spectrumMetrics->position->setType(QCPItemPosition::ptAxisRectRatio);
+    spectrumMetrics->position->setAxisRect(rect);
+    spectrumMetrics->position->setCoords(0.98, 0.16);
+    spectrumMetrics->setPositionAlignment(Qt::AlignTop | Qt::AlignRight);
+    spectrumMetrics->setPadding(QMargins(6, 4, 6, 4));
+    spectrumMetrics->setBrush(QColor(255, 255, 255, 220));
+    spectrumMetrics->setPen(QPen(QColor(180, 180, 180)));
+    QFont metricsFont =
+        QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    metricsFont.setPointSizeF(
+        qMax(7.5, plot->font().pointSizeF() - 1.0));
+    spectrumMetrics->setFont(metricsFont);
+    spectrumMetrics->setSelectable(false);
+    spectrumMetrics->setVisible(false);
+
+}
+
 QWidget* ChartController::Private::getWidget() const
 {
     return plot;
@@ -279,6 +337,7 @@ void ChartController::Private::setViewType(ViewType type)
 {
     clear();
     this->type = type;
+    m_spectrumAutoFollow = true;
     // 图例可见性：四宫格用每面板独立图例，XY 用轴标题标注，两者都不显示默认图例
     if (plot->legend)
         plot->legend->setVisible(type == View_Waveform || type == View_WaveformSpectrum || type == View_Spectrum);
@@ -295,6 +354,7 @@ void ChartController::Private::setViewType(ViewType type)
         specRect->axis(QCPAxis::atLeft)->setLabel(QString("幅值"));
         applySparseSubTicks(specRect->axis(QCPAxis::atBottom));
         applySparseSubTicks(specRect->axis(QCPAxis::atLeft));
+        createSpectrumBars(specRect);
 
         spectrumGraph = plot->addGraph(
             specRect->axis(QCPAxis::atBottom),
@@ -302,21 +362,28 @@ void ChartController::Private::setViewType(ViewType type)
         spectrumGraph->setAdaptiveSampling(true);    // 实时重绘按像素抽点，进一步降低绘制量
         spectrumGraph->setPen(QPen(Qt::green, 2));
         spectrumGraph->setName(QString("频谱"));
-        if (plot->legend)
+        if (plot->legend) {
             spectrumGraph->addToLegend();
+            spectrumHarmonics->addToLegend();
+        }
+        createSpectrumGuides(specRect);
 
         wireXAxis(specRect->axis(QCPAxis::atBottom));
         wireYAxis(specRect->axis(QCPAxis::atLeft));
     } else if (type == View_Spectrum) {
         // 纯频谱：直接在默认轴矩形上画频谱曲线
+        createSpectrumBars(plot->axisRect());
         spectrumGraph = plot->addGraph();
         spectrumGraph->setAdaptiveSampling(true);    // 实时重绘按像素抽点，进一步降低绘制量
         spectrumGraph->setPen(QPen(Qt::green, 2));
         spectrumGraph->setName(QString("频谱"));
         plot->xAxis->setLabel(QString("频率 [Hz]"));
         plot->yAxis->setLabel(QString("幅值"));
-        if (plot->legend)
+        if (plot->legend) {
             spectrumGraph->addToLegend();
+            spectrumHarmonics->addToLegend();
+        }
+        createSpectrumGuides(plot->axisRect());
     } else if (type == View_XY) {
         xyCurve = new QCPCurve(plot->xAxis, plot->yAxis); // 参数曲线：X/Y 原始数据
         xyCurve->setPen(QPen(Qt::blue, 2));
@@ -392,6 +459,15 @@ void ChartController::Private::clear()
     plot->clearGraphs();
     graphs.clear();
     spectrumGraph = nullptr;
+    if (spectrumHarmonics) {
+        plot->removePlottable(spectrumHarmonics);
+        spectrumHarmonics = nullptr;
+    }
+    if (spectrumMetrics) {
+        plot->removeItem(spectrumMetrics);
+        spectrumMetrics = nullptr;
+    }
+    m_spectrumMetricsValid = false;
     if (xyCurve) {
         plot->removePlottable(xyCurve);
         xyCurve = nullptr;
@@ -422,7 +498,10 @@ void ChartController::Private::clearData()
     for (QCPGraph *g : qAsConst(graphs))
         g->data()->clear();
     if (spectrumGraph)  spectrumGraph->data()->clear();
+    if (spectrumHarmonics) spectrumHarmonics->data()->clear();
+    if (spectrumMetrics) spectrumMetrics->setVisible(false);
     if (xyCurve)        xyCurve->data()->clear();
+    m_spectrumMetricsValid = false;
 }
 
 void ChartController::Private::updateData(int channel, const QList<double>& x, const QList<double>& y)
@@ -470,6 +549,7 @@ void ChartController::Private::updateSpectrum(const QList<double>& freq, const Q
 {
     if (!spectrumGraph || m_measurement.enabled) return;
     spectrumGraph->setData(freq, mag, true);
+    const double spectrumMaxHz = updateSpectrumOverlay(freq, mag);
 
     // 频率轴按当前数据自适应；Y 轴采用与波形视图相同的“余量 + 迟滞”策略。
     double maxMag = 0.0;
@@ -485,9 +565,9 @@ void ChartController::Private::updateSpectrum(const QList<double>& freq, const Q
     kx->blockSignals(true);
     vx->blockSignals(true);
 
-    if (m_autoFollow) {                      // 手动拖拽后不再改频率范围
+    if (m_spectrumAutoFollow && spectrumMaxHz > 0.0) {
         const QCPRange oldKey = kx->range();
-        spectrumGraph->rescaleKeyAxis(true);
+        kx->setRange(0.0, spectrumMaxHz);
         const QCPRange newKey = kx->range();
         rangeChanged = (oldKey.lower != newKey.lower || oldKey.upper != newKey.upper);
     }
@@ -503,6 +583,89 @@ void ChartController::Private::updateSpectrum(const QList<double>& freq, const Q
 
     if (rangeChanged)
         m_fullReplotPending = true;          // 轴范围变化：整图重绘
+}
+
+double ChartController::Private::updateSpectrumOverlay(
+    const QList<double>& freq, const QList<double>& mag)
+{
+    m_spectrumMetricsValid = false;
+    if (!spectrumHarmonics || !spectrumMetrics)
+        return 0.0;
+
+    const SpectrumHarmonicMetrics metrics =
+        analyzeSpectrumHarmonics(freq, mag, 13);
+    if (!metrics.valid) {
+        spectrumHarmonics->data()->clear();
+        spectrumMetrics->setVisible(false);
+        return 0.0;
+    }
+
+    QVector<double> barFrequencies;
+    QVector<double> barAmplitudes;
+    barFrequencies.reserve(metrics.frequencies.size());
+    barAmplitudes.reserve(metrics.frequencies.size());
+    for (int i = 0; i < metrics.frequencies.size(); ++i) {
+        const double frequency = metrics.frequencies.at(i);
+        const double amplitude = metrics.magnitudes.at(i);
+        if (frequency == frequency && amplitude == amplitude) {
+            barFrequencies.append(frequency);
+            barAmplitudes.append(amplitude);
+        }
+    }
+
+    const double binWidth = freq.size() > 1
+        ? qMax(0.0, freq.at(1) - freq.at(0)) : 0.0;
+    spectrumHarmonics->setWidth(
+        qMax(metrics.fundamentalHz * 0.12, binWidth * 1.5));
+    spectrumHarmonics->setData(barFrequencies, barAmplitudes);
+    QStringList metricLines;
+    metricLines.append(
+        QStringLiteral("基频 %1 Hz    THD %2%")
+            .arg(metrics.fundamentalHz, 0, 'f',
+                 metrics.fundamentalHz < 100.0 ? 2 : 1)
+            .arg(metrics.thdPercent, 0, 'f',
+                 metrics.thdPercent < 10.0 ? 2 : 1));
+    QString harmonicLine;
+    for (int harmonic = 2; harmonic <= 13; ++harmonic) {
+        const double percentage = metrics.percentages.value(harmonic - 1, qQNaN());
+        const QString label =
+            QStringLiteral("H%1").arg(harmonic).leftJustified(3, QLatin1Char(' '));
+        const QString value =
+            QString::number(percentage == percentage ? percentage : 0.0,
+                            'f', 1).rightJustified(5, QLatin1Char(' '));
+        harmonicLine += QStringLiteral("%1%2 %3%")
+            .arg(harmonicLine.isEmpty() ? QString() : QStringLiteral("  "))
+            .arg(label, value);
+        if ((harmonic - 2) % 4 == 3) {
+            metricLines.append(harmonicLine);
+            harmonicLine.clear();
+        }
+    }
+    if (!harmonicLine.isEmpty())
+        metricLines.append(harmonicLine);
+    spectrumMetrics->setText(
+        metricLines.join(QLatin1Char('\n')));
+    m_spectrumMetricsValid = true;
+    syncSpectrumOverlayVisibility();
+    double lastHarmonicHz = metrics.fundamentalHz * 1.5;
+    for (int i = 1; i < metrics.frequencies.size(); ++i) {
+        const double frequency = metrics.frequencies.at(i);
+        if (std::isfinite(frequency))
+            lastHarmonicHz = qMax(lastHarmonicHz, frequency);
+    }
+    return lastHarmonicHz * 1.05;
+}
+
+void ChartController::Private::syncSpectrumOverlayVisibility()
+{
+    const bool channelVisible = m_channels.isEmpty()
+        || m_visible.value(m_channels.first(), true);
+    const bool visible = m_spectrumMetricsValid && spectrumGraph
+        && spectrumGraph->visible() && channelVisible;
+    if (spectrumHarmonics)
+        spectrumHarmonics->setVisible(visible);
+    if (spectrumMetrics)
+        spectrumMetrics->setVisible(visible);
 }
 
 void ChartController::Private::setXYData(const QList<double>& xValues, const QList<double>& yValues)
@@ -603,6 +766,12 @@ void ChartController::Private::setChannelVisible(int channel, bool visible)
     // 频谱曲线只对应当前绑定的频谱通道
     if (spectrumGraph && m_channels.contains(channel))
         applyVisible(spectrumGraph, visible);
+    if (spectrumGraph && !m_channels.isEmpty()
+        && channel == m_channels.first()) {
+        if (spectrumHarmonics)
+            applyVisible(spectrumHarmonics, visible);
+        syncSpectrumOverlayVisibility();
+    }
 
     // XY 曲线只有在 X/Y 两个通道都可见时才显示
     if (xyCurve && xyChannels.contains(channel)) {
@@ -921,7 +1090,9 @@ void ChartController::Private::setViewVisible(bool visible)
     for (QCPGraph *graph : qAsConst(graphs))
         applyVisible(graph, visible);
     if (spectrumGraph) applyVisible(spectrumGraph, visible);
+    if (spectrumHarmonics) applyVisible(spectrumHarmonics, visible);
     if (xyCurve)       applyVisible(xyCurve, visible);
+    syncSpectrumOverlayVisibility();
     m_fullReplotPending = true;            // 视图可见性变化：下一帧整图重绘
 }
 
@@ -974,7 +1145,10 @@ void ChartController::Private::setChannels(const QList<int>& chs)
     for (int ch : graphs.keys())
         plot->removeGraph(graphs.take(ch));
     if (spectrumGraph) spectrumGraph->data()->clear();
+    if (spectrumHarmonics) spectrumHarmonics->data()->clear();
+    if (spectrumMetrics) spectrumMetrics->setVisible(false);
     if (xyCurve)       xyCurve->data()->clear();
+    m_spectrumMetricsValid = false;
 
     for (int ch : chs)
         addChannel(ch);
@@ -1106,10 +1280,12 @@ void ChartController::Private::setAutoFollow(bool enabled)
         const QCPRange r = plot->xAxis->range();
         m_viewRange = QPair<double,double>(r.lower, r.upper);   // 进手动前记住当前显示范围
     }
-    if (m_autoFollow != enabled) {
-        m_autoFollow = enabled;
+    const bool changed =
+        m_autoFollow != enabled || m_spectrumAutoFollow != enabled;
+    m_autoFollow = enabled;
+    m_spectrumAutoFollow = enabled;
+    if (changed)
         emit m_owner->autoFollowChanged(enabled);
-    }
 }
 
 void ChartController::Private::setAutoScaleY(bool enabled)
@@ -1146,7 +1322,10 @@ void ChartController::Private::setMeasurementEnabled(bool enabled)
 ViewType ChartController::Private::viewType() const                { return type; }
 QList<int> ChartController::Private::channels() const              { return m_channels; }
 bool ChartController::Private::absTime() const                     { return m_absTime; }
-bool ChartController::Private::autoFollow() const                  { return m_autoFollow; }
+bool ChartController::Private::autoFollow() const
+{
+    return m_autoFollow && m_spectrumAutoFollow;
+}
 bool ChartController::Private::autoScaleY() const                  { return m_autoScaleY; }
 bool ChartController::Private::measurementEnabled() const          { return m_measurement.enabled; }
 bool ChartController::Private::updatesPaused() const               { return m_measurement.enabled; }

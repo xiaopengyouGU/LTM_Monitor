@@ -941,8 +941,6 @@
      <string>CAN-FD</string>
     </property>
     <addaction name="actUDS"/>
-    <addaction name="actDesignPot"/>
-    <addaction name="actImportDBC"/>
     <addaction name="actShowCanfd"/>
    </widget>
    <widget class="QMenu" name="menuAbout">
@@ -1052,36 +1050,6 @@
    </property>
    <property name="toolTip">
     <string>CAN-FD UDS升级</string>
-   </property>
-   <property name="menuRole">
-    <enum>QAction::MenuRole::NoRole</enum>
-   </property>
-  </action>
-  <action name="actImportDBC">
-   <property name="icon">
-    <iconset resource="../../chart_dialog/img.qrc">
-     <normaloff>:/icon/images/open3.bmp</normaloff>:/icon/images/open3.bmp</iconset>
-   </property>
-   <property name="text">
-    <string>导入协议（DBC等）</string>
-   </property>
-   <property name="toolTip">
-    <string>导入DBC文件或用户自定义协议</string>
-   </property>
-   <property name="menuRole">
-    <enum>QAction::MenuRole::NoRole</enum>
-   </property>
-  </action>
-  <action name="actDesignPot">
-   <property name="icon">
-    <iconset resource="../../chart_dialog/img.qrc">
-     <normaloff>:/icon/images/124.bmp</normaloff>:/icon/images/124.bmp</iconset>
-   </property>
-   <property name="text">
-    <string>设计协议</string>
-   </property>
-   <property name="toolTip">
-    <string>设计用户自定义协议</string>
    </property>
    <property name="menuRole">
     <enum>QAction::MenuRole::NoRole</enum>

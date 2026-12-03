@@ -52,6 +52,7 @@ public:
     QHttpServerResponse data(const QHttpServerRequest &request) const;
     QHttpServerResponse channels() const;
     QHttpServerResponse writeChannelBatch(const QHttpServerRequest &request);
+    QHttpServerResponse writeChannelSamples(const QHttpServerRequest &request);
 
     QHttpServerResponse transports() const;
     QHttpServerResponse serialPorts() const;

@@ -21,8 +21,8 @@ Agent 应自行检查仓库、完成配置、执行验证，并只询问无法�
 - 项目网址：https://www.ltm-monitor.com
 - Gitee 仓库：https://gitee.com/xiaopengyouGU/LTM_Monitor
 - 作者主页：https://gitee.com/xiaopengyouGU
-- 当前版本安装包：https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.2
-- 当前版本：`0.5.2`，包含插件 SDK、最小模板与 Agent 插件生成流程。
+- 当前版本安装包：https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.5
+- 当前版本：`0.5.5`，包含插件 SDK、最小模板与 Agent 插件生成流程。
 
 **开始修改前必须阅读 [ARCHITECTURE.md](ARCHITECTURE.md)。**
 该文档定义分层、对象所有权、线程边界和主数据流；本文件给出可执行流程和接口细节。
@@ -414,6 +414,7 @@ python <Skill目录>\scripts\read_ltm_channels.py stream `
 
 ```http
 POST /api/v1/channels/batch
+POST /api/v1/channels/samples
 Content-Type: application/json
 ```
 
@@ -457,6 +458,15 @@ Invoke-RestMethod -Method Post `
   -Uri http://127.0.0.1:8787/api/v1/channels/batch `
   -ContentType 'application/json' `
   -Body '{"first_channel":16,"values":[12.5,630.2,1450.0,87.4]}'
+```
+
+带时间轴的多样点写入：
+
+```powershell
+Invoke-RestMethod -Method Post `
+  -Uri http://127.0.0.1:8787/api/v1/channels/samples `
+  -ContentType 'application/json' `
+  -Body '{"source_id":"agent.test","first_channel":0,"channel_count":2,"times":[0,0.001,0.002],"values":[1,2,3,4,5,6]}'
 ```
 
 写入仅在 API 监听回环地址且 `ApiConfig.allowChannelWrite=true` 时可用，否则返回
@@ -664,8 +674,6 @@ D:/LTM_Project/
 | 网口 | `include/ethernet/ethernet_manager.h` | `ethernet` |
 | 记录 | `include/record/record_service.h` | `record_service` |
 | LTM/VOFA+/Modbus | `include/protocol/` | `protocol` |
-| DBC/JSON 位解析 | `include/data_map/data_map.h` | `data_map` |
-| 信号到图表映射 | `include/chart_map/chart_map.h` | `chart_map` |
 | UDS 升级引擎 | `include/uds_server/uds_server.h` | `uds_server` |
 | 插件 ABI | `include/plugin/ltm_plugin_interface.h` | 头文件接口，无运行库 |
 
@@ -772,7 +780,6 @@ QWidget、轴范围和测量杆交互只能在 UI 线程执行。管理多个视
   可与 DataHub 时间轴对齐。
 - `EthernetManager`：TCP Client 字节流，不解析 LTM。
 - `LtmProtocol`：`package()`、`receive()`、循环 `process()`；支持跨分片重组。
-- `DataMap`：DBC/JSON 位解码；`ChartMap`：信号源到图表槽位映射。
 - `UdsServer`：硬件无关升级状态机，传输层负责送包和回包。
 
 ## 9. 插件开发
@@ -1003,7 +1010,7 @@ python script.py -t
 - 图表 JSON 重启后恢复通道名、颜色、可见性和视图。
 - 串口/CAN-FD/网口连接后，`/api/v1/channels` 持续更新。
 - 游标查询的 `sequence` 单调递增，必要时正确提示 `data_gap`。
-- `/api/v1/channels/batch` 写入后可从同一 API 回读。
+- `/api/v1/channels/batch` 和 `/api/v1/channels/samples` 写入后可从同一 API 回读。
 
 ### MCU
 

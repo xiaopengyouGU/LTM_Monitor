@@ -1,6 +1,4 @@
 # component build entry
 add_subdirectory(protocol)
-add_subdirectory(data_map)
-add_subdirectory(chart_map)
 add_subdirectory(uds_server)
 add_subdirectory(plugin)

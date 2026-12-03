@@ -41,6 +41,7 @@ endforeach()
 
 target_include_directories(tst_chart_api PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/QCustomPlot"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../src"
 )
 target_link_libraries(tst_chart_api PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/QCustomPlot/libqcustomplot.dll.a"

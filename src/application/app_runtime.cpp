@@ -58,23 +58,25 @@ void AppRuntime::Private::createServices()
     // DataHub 与 API 是数据管道的两个并列消费者，直接交接给 API Worker。
     connect(dataHub, &DataHub::channelDataReady, apiManager, &ApiManager::appendChannelData, Qt::DirectConnection);
     connect(apiManager, &ApiManager::channelBatchReceived, dataHub, &DataHub::publishChannelBatch);
-    connect(apiManager, &ApiManager::serialOpenRequested, dataHub, &DataHub::openSerial);
+    connect(apiManager, &ApiManager::channelSamplesReceived,
+            dataHub, &DataHub::publishChannelSamples);
+    connect(apiManager, &ApiManager::serialOpenRequested, dataHub,  &DataHub::openSerial);
     connect(apiManager, &ApiManager::serialCloseRequested, dataHub, &DataHub::closeSerial);
-    connect(apiManager, &ApiManager::serialSendRequested, dataHub, &DataHub::sendRawSerial);
-    connect(apiManager, &ApiManager::serialProtocolRequested, dataHub, &DataHub::setSerialProtocol);
-    connect(apiManager, &ApiManager::serialPeriodSendRequested, dataHub, &DataHub::startPeriodSendText);
+    connect(apiManager, &ApiManager::serialSendRequested, dataHub,  &DataHub::sendRawSerial);
+    connect(apiManager, &ApiManager::serialProtocolRequested, dataHub,      &DataHub::setSerialProtocol);
+    connect(apiManager, &ApiManager::serialPeriodSendRequested, dataHub,    &DataHub::startPeriodSendText);
     connect(apiManager, &ApiManager::serialStopPeriodSendRequested, dataHub, &DataHub::stopPeriodSend);
-    connect(apiManager, &ApiManager::canfdOpenRequested, dataHub, &DataHub::openCanfd);
-    connect(apiManager, &ApiManager::canfdCloseRequested, dataHub, &DataHub::closeCanfd);
-    connect(apiManager, &ApiManager::canfdSendRequested, dataHub, &DataHub::sendCanfdBatch);
-    connect(apiManager, &ApiManager::canfdStopSendRequested, dataHub, &DataHub::stopCanfdSend);
-    connect(apiManager, &ApiManager::ethernetOpenRequested, dataHub, &DataHub::openEthernet);
-    connect(apiManager, &ApiManager::ethernetCloseRequested, dataHub, &DataHub::closeEthernet);
-    connect(apiManager, &ApiManager::ltmStartRequested, dataHub, &DataHub::sendStart);
-    connect(apiManager, &ApiManager::ltmStopRequested, dataHub, &DataHub::sendStop);
-    connect(apiManager, &ApiManager::ltmResetRequested, dataHub, &DataHub::sendReset);
-    connect(apiManager, &ApiManager::ltmTextRequested, dataHub, &DataHub::sendText);
-    connect(apiManager, &ApiManager::ltmTargetRequested, dataHub, &DataHub::sendTarget);
+    connect(apiManager, &ApiManager::canfdOpenRequested, dataHub,       &DataHub::openCanfd);
+    connect(apiManager, &ApiManager::canfdCloseRequested, dataHub,      &DataHub::closeCanfd);
+    connect(apiManager, &ApiManager::canfdSendRequested, dataHub,       &DataHub::sendCanfdBatch);
+    connect(apiManager, &ApiManager::canfdStopSendRequested, dataHub,   &DataHub::stopCanfdSend);
+    connect(apiManager, &ApiManager::ethernetOpenRequested, dataHub,    &DataHub::openEthernet);
+    connect(apiManager, &ApiManager::ethernetCloseRequested, dataHub,   &DataHub::closeEthernet);
+    connect(apiManager, &ApiManager::ltmStartRequested, dataHub,    &DataHub::sendStart);
+    connect(apiManager, &ApiManager::ltmStopRequested, dataHub,     &DataHub::sendStop);
+    connect(apiManager, &ApiManager::ltmResetRequested, dataHub,    &DataHub::sendReset);
+    connect(apiManager, &ApiManager::ltmTextRequested, dataHub,     &DataHub::sendText);
+    connect(apiManager, &ApiManager::ltmTargetRequested, dataHub,   &DataHub::sendTarget);
     connect(apiManager, &ApiManager::ltmPidParametersRequested, dataHub, &DataHub::sendPidParameters);
     connect(apiManager, &ApiManager::ltmPidPeriodRequested, dataHub, &DataHub::sendPidPeriod);
 

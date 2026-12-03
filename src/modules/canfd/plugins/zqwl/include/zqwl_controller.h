@@ -8,8 +8,7 @@
 class ZqwlController final : public CanfdController
 {
     Q_OBJECT
-    Q_PLUGIN_METADATA(IID CanfdController_iid
-                      FILE "zqwl_controller.json")
+    Q_PLUGIN_METADATA(IID CanfdController_iid FILE "zqwl_controller.json")
 
 public:
     explicit ZqwlController(QObject *parent = nullptr);

@@ -17,6 +17,10 @@ signals:
     void dataDropped(quint64 total);
     void channelBatchReceived(int firstChannel,
                               const QList<double> &values);
+    void channelSamplesReceived(const QString &sourceId, int firstChannel,
+                                int channelCount,
+                                const QList<double> &times,
+                                const QList<double> &values);
     // 串口操作
     void serialOpenRequested(const DHubSerialConfig &config);
     void serialCloseRequested();

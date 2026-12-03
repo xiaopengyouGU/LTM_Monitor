@@ -61,6 +61,10 @@ signals:
     void serverStarted(bool success, const QString &message, quint16 port);
     void dataDropped(quint64 total);
     void channelBatchReceived(int firstChannel, const QList<double> &values);
+    void channelSamplesReceived(const QString &sourceId, int firstChannel,
+                                int channelCount,
+                                const QList<double> &times,
+                                const QList<double> &values);
     void serialOpenRequested(const DHubSerialConfig &config);
     void serialCloseRequested();
     void serialSendRequested(const QByteArray &data);

@@ -12,6 +12,7 @@ set(SOURCES
     src/data_exporter.cpp
     src/data_storage.cpp
     src/chart_controller.cpp
+    src/spectrum_metrics.h
 )
 
 set(HEADERS

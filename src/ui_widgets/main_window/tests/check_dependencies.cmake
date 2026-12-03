@@ -14,8 +14,6 @@ set(FORBIDDEN_INCLUDES
     "chart.h"
     "chart_manager.h"
     "ltm_protocol.h"
-    "data_map.h"
-    "chart_map.h"
     "uds_server.h"
 )
 

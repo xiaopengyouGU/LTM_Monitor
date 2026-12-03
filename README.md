@@ -8,24 +8,23 @@
 
 ## 安装包
 
-当前版本 **v0.5.4**（2026-12-01），安装包见 [**安装包下载**](https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.4)（Windows 64 位，MIT 开源）。
-本版修复 **CAN-FD UDS 升级流程**：触发帧与首个 UDS 请求分离、补 `0x10 01` 默认会话、放宽重试预算，
-并修正 `App 起始` 默认地址；V0.5.3 的 CAN-FD 取数与时间戳修复保持不变。
+当前版本 **v0.5.5**（2026-12-03），安装包见 [**安装包下载**](https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.5)（Windows 64 位，MIT 开源）。
+V0.5.5 扩充 CAN-FD Controller、频谱谐波分析和 Agent 数据注入口，同时清理已不再使用的映射组件。
 上位机配置、MCU 接入与二次开发可使用 [**Agent Skills**](documents/LTM-Agent.skills)。
+源码仓库：[Gitee](https://gitee.com/xiaopengyouGU/LTM_Monitor) / [GitHub](https://github.com/xiaopengyouGU/LTM_Monitor)。
 
 安装目录内自带维护工具 `maintenancetool.exe`：程序启动时会自动检查一次新版本，也可在
 **关于… → 检查更新** 手动检查。确认后程序退出、更新器接管，只下载有变化的组件（通常 2MB 左右），
 不需要重新下载完整安装包。
 
-## 本版要点（V0.5.4）
+## 本版要点（V0.5.5）
 
-- **UDS 升级：触发帧单独发送**。App 对请求 ID（`0x7F0`）上的**任何**一帧都会软复位进 BootLoader，
-  所以这一帧必然被 App 吃掉。原实现把它当第一个 `0x10 02` 请求用，复位空窗期里必然超时。
-  现在先单独发一帧触发，等 **1200ms** 让 BootLoader 重新初始化 CAN，再开始 UDS。
-- **补 `0x10 01` 默认会话**。BootLoader 只有 `0x10 01` 会清 `download_active`，上一次失败/中断
-  留下的下载态会让新的 `0x34` 一直回 `NRC 0x31`。默认会话无应答也继续，不阻塞流程。
-- **重试预算** `maxRetry` 3 → 6；超时提示补充排查方向（分析仪发送异常 / 未进 BootLoader / 波特率不符）。
-- **`App 起始` 默认值** 由 `0x02008000` 改为 N32H473 的 A 槽 `0x08014000`（B 槽 `0x0804A000`）。
+- **CANable / CandleLight**：新增 gs_usb Controller，支持 CAN-FD 80B 时间戳帧和 32→64 位时间戳回绕。
+- **PEAK PCAN**：新增 PCAN-Basic CAN-FD Controller，沿用现有仲裁段/数据段波特率配置。
+- **统一 Controller 能力**：DLC、位时序与单次接收上限收敛到公共层；CANable/PCAN 每次最多接收 64 帧。
+- **频谱分析**：FFT 曲线上叠加 H1～H13 柱谱，显示谐波占比、基频和 THD；频率轴按实际谐波自动缩放。
+- **Agent 数据入口**：新增多样点时间轴注入 API，可直接向曲线和 API 消费者发布同步数据。
+- **工程精简**：移除未进入运行路径的 `DataMap`、`ChartMap` 和 `MapTable`。
 
 ## V0.5.3 要点（CAN-FD 取数链路）
 
@@ -72,13 +71,16 @@
   LTTB 数据分析降采样。
 - **多介质统一协议**：串口、网口和 CAN-FD 共用 LTM；CAN-FD 通过 `0x100/0x101` 区分上下行。
   VOFA+ JustFloat 通过串口接入，控制台下发仍发送原始字节。
+- **跨厂商 CAN-FD**：Controller 插件支持智嵌物联、创芯科技、PEAK PCAN 和 CANable / CandleLight。
 - **CAN-FD 与升级**：支持原始帧抓包、收发过滤、串口 IAP 和 CAN-FD UDS。
-- **调试与分析**：在线 PID 调参、动态小数位、CSV 导出，以及 DBC/JSON 与图表映射组件。
+- **调试与分析**：在线 PID 调参、动态小数位和 CSV 导出。
+- **频谱谐波分析**：FFT 曲线叠加 H1～H13 柱谱，实时显示基频、谐波占比与 THD。
 - **高频稳定性**：CAN-FD 积压帧限流并批量更新表格；表格不可见时暂停对应处理。
 - **在线更新**：安装包拆为 6 个组件，只下载变化部分，并由 SHA1 校验。
 - **AI 数据接口**：API 与图表并列消费同一批 `ChannelData`，默认通过
   `http://127.0.0.1:8787/api/v1/data` 提供游标增量查询和受限通道写入，操作契约见
   [LTM-Agent.skills](documents/LTM-Agent.skills)。
+  `/api/v1/channels/samples` 支持一次提交带时间轴的多通道批量样本。
   回环模式还可通过 API 受控操作现有串口、CAN-FD、网口和 LTM 命令，结果与界面共享
   同一套 DataHub 状态和信号。
 
@@ -106,7 +108,7 @@ LTM 是面向上位机与嵌入式设备通信的轻量协议：9 种数据类�
 
 详细架构说明（分层 / 线程模型 / 数据流 / 代码约定）：[ARCHITECTURE.md](documents/ARCHITECTURE.md)
 
-V0.5.2 采用单向依赖的模块化单体：
+当前版本采用单向依赖的模块化单体：
 
 ```
 application（AppRuntime 组合根）
@@ -131,7 +133,7 @@ LTM_Monitor/
 │   ├── application/           # AppRuntime 与程序入口
 │   ├── services/              # DataHub、API、Record
 │   ├── ui_widgets/            # 主窗口、图表与业务界面
-│   ├── components/            # 协议、映射、UDS、插件接口
+│   ├── components/            # 协议、UDS、插件接口
 │   └── modules/               # 串口、网口、CAN-FD、图表、记录
 ├── CMakeLists.txt
 ├── script.py                  # 构建辅助脚本

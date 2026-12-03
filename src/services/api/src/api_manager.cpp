@@ -21,6 +21,8 @@ ApiManager::Private::Private(ApiManager *owner, const ApiConfig &config) : owner
     connect(worker, &ApiWorker::serverStarted,          this,   &Private::do_serverStarted);
     connect(worker, &ApiWorker::dataDropped,            this,   &Private::do_dataDropped);
     connect(worker, &ApiWorker::channelBatchReceived,   this,   &Private::do_channelBatchReceived);
+    connect(worker, &ApiWorker::channelSamplesReceived, owner,
+            &ApiManager::channelSamplesReceived);
 
     /* ApiWorker -> ApiManager (serial) */
     connect(worker, &ApiWorker::serialOpenRequested,            owner, &ApiManager::serialOpenRequested);

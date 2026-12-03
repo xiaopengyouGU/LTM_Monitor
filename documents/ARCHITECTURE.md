@@ -1,6 +1,6 @@
 # LTM_Monitor 架构说明
 
-本文描述 V0.5.2 的分层、依赖方向、对象所有权、线程边界和核心数据流。
+本文描述当前版本的分层、依赖方向、对象所有权、线程边界和核心数据流。
 
 ## 1. 设计目标
 
@@ -33,13 +33,10 @@ src/
 │   ├── canfd_widget       CAN-FD 表格与发送界面
 │   ├── uds_widget         UDS/IAP 升级界面
 │   ├── log_analysis       日志与数据库分析界面
-│   ├── map_table          图表映射编辑器
 │   └── status_bar         公共状态栏
 │
 ├── components
 │   ├── protocol           LTM、Modbus、VOFA+ JustFloat、RingBuffer
-│   ├── data_map           DBC/JSON 位解析能力
-│   ├── chart_map          信号到图表通道的映射能力
 │   ├── uds_server         UDS 升级协议引擎
 │   └── plugin             插件接口与 PluginHost
 │
@@ -84,8 +81,7 @@ plugins     → plugin 接口 + 插件自身需要的 components/modules
 `data_hub_types` 提供给 DataHub、ApiManager 和插件接口。图表、记录和 Agent
 消费的是同一数据语义，不重复解析设备协议。
 
-DataMap 与 ChartMap 作为独立 Components 保留，但当前没有进入 DataHub 热路径。
-因此普通 CAN-FD 帧只进入原始帧/表格路径，不会被自动映射成图表通道。
+普通 CAN-FD 帧只进入原始帧/表格路径；曲线通道由 LTM-over-CANFD 或插件显式发布。
 
 ## 4. 应用装配
 
@@ -263,6 +259,7 @@ GET /api/v1/data?after_seq=10&limit=100&channels=0,1
 
 ```text
 POST /api/v1/channels/batch
+POST /api/v1/channels/samples
 ```
 
 API 使用有界 deque 缓存：
@@ -380,4 +377,4 @@ CMake/CTest 会注入 Qt DLL、Qt 插件和 MinGW 运行环境。核心测试覆
 src/ui_widgets/status_bar/include/status_bar.h
 ```
 
-当前版本为 `0.5.4`。状态栏、在线更新、安装器和 SDK 元数据必须使用同一版本号。
+当前版本为 `0.5.5`。状态栏、在线更新、安装器和 SDK 元数据必须使用同一版本号。
