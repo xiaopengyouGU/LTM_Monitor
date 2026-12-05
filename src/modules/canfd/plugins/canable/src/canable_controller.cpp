@@ -177,6 +177,7 @@ public:
     CanableTimestamp timestamp;
     QString product;
     QString serial;
+    QByteArray rxBuffer;
     quint32 softwareVersion = 0;
     quint32 hardwareVersion = 0;
     quint32 nextEchoId = 1;
@@ -521,6 +522,7 @@ QString CanableController::open(const CanfdConfig &config)
     pimpl->deviceLost = false;
     pimpl->pendingErrors = 0;
     pimpl->nextEchoId = 1;
+    pimpl->rxBuffer.clear();
     return {};
 }
 
@@ -550,6 +552,7 @@ QString CanableController::close()
         pimpl->library.unload();
     pimpl->api = LibusbApi();
     pimpl->timestamp.reset();
+    pimpl->rxBuffer.clear();
     pimpl->deviceLost = false;
     pimpl->pendingErrors = 0;
     return {};
@@ -639,13 +642,13 @@ QString CanableController::receive(int channel, QList<CanfdFrame> &frames)
     if (channel != 0)
         return QStringLiteral("无效通道号：%1").arg(channel);
 
-    QByteArray packet(80, '\0');
+    QByteArray chunk(512, '\0');
     while (frames.size() < receiveBatchLimit) {
         int transferred = 0;
         const int result = pimpl->api.bulkTransfer(
             pimpl->handle, kEndpointIn,
-            reinterpret_cast<unsigned char *>(packet.data()),
-            packet.size(), &transferred, kUsbTimeoutMs);
+            reinterpret_cast<unsigned char *>(chunk.data()),
+            chunk.size(), &transferred, kUsbTimeoutMs);
         if (result == -7)
             break;
         if (result < 0) {
@@ -656,55 +659,61 @@ QString CanableController::receive(int channel, QList<CanfdFrame> &frames)
         }
         if (transferred == 0)
             break;
-        if (transferred < 12) {
-            return QStringLiteral("CANable 帧长度异常：%1 B")
-                .arg(transferred);
+        pimpl->rxBuffer.append(chunk.constData(), transferred);
+        if (pimpl->rxBuffer.size() > 4096) {
+            pimpl->rxBuffer.clear();
+            return QStringLiteral("CANable 接收重组缓冲溢出");
         }
 
-        const uchar *raw =
-            reinterpret_cast<const uchar *>(packet.constData());
-        const quint32 echoId = readLe32(packet.constData());
-        const quint8 flags = raw[10];
-        const bool isFd = (flags & kFlagFd) != 0;
-        const int timestampOffset = isFd ? 76 : 20;
-        const int minimumLength = timestampOffset + 4;
-        if (transferred < minimumLength) {
-            return QStringLiteral("CANable 帧长度异常：%1 B")
-                .arg(transferred);
-        }
-        if (echoId != kEchoIdRx)
-            continue;
+        while (pimpl->rxBuffer.size() >= 12
+               && frames.size() < receiveBatchLimit) {
+            const uchar *header =
+                reinterpret_cast<const uchar *>(pimpl->rxBuffer.constData());
+            const quint8 flags = header[10];
+            const bool isFd = (flags & kFlagFd) != 0;
+            const int frameLength = isFd ? 80 : 24;
+            if (pimpl->rxBuffer.size() < frameLength)
+                break;
 
-        if (flags & kFlagOverflow)
-            pimpl->pendingErrors |= kErrorBusError;
+            const QByteArray packet = pimpl->rxBuffer.left(frameLength);
+            pimpl->rxBuffer.remove(0, frameLength);
+            const uchar *raw =
+                reinterpret_cast<const uchar *>(packet.constData());
+            const quint32 echoId = readLe32(packet.constData());
+            if (echoId != kEchoIdRx)
+                continue;
 
-        const quint32 canId = readLe32(packet.constData() + 4);
-        if (canId & CANFD_ERR_FLAG) {
-            const quint32 errorClass = canId & CANFD_ID_MASK;
-            pimpl->pendingErrors |= errorClass;
-            if (errorClass & kErrorTxTimeout)
+            if (flags & kFlagOverflow)
                 pimpl->pendingErrors |= kErrorBusError;
-            if (errorClass & kErrorBusOff)
-                pimpl->pendingErrors |= kErrorBusOff;
-        }
 
-        const int length = isFd
-            ? dlcToLength(quint8(raw[8]))
-            : qMin<int>(raw[8], 8);
-        CanfdFrame frame;
-        frame.id = canId;
-        frame.len = quint8(length);
-        frame.flags = (flags & kFlagBrs) ? 1U : 0U;
-        frame.channel = 0;
-        frame.isFd = isFd;
-        const quint32 rawTimestamp =
-            readLe32(packet.constData() + timestampOffset);
-        frame.timestampUs = pimpl->timestamp.extend(rawTimestamp);
-        frame.timestampEpochMs =
-            deviceUsToEpochMs(qint64(frame.timestampUs));
-        frame.data = QByteArray(
-            packet.constData() + 12, length);
-        frames.append(frame);
+            const quint32 canId = readLe32(packet.constData() + 4);
+            if (canId & CANFD_ERR_FLAG) {
+                const quint32 errorClass = canId & CANFD_ID_MASK;
+                pimpl->pendingErrors |= errorClass;
+                if (errorClass & kErrorTxTimeout)
+                    pimpl->pendingErrors |= kErrorBusError;
+                if (errorClass & kErrorBusOff)
+                    pimpl->pendingErrors |= kErrorBusOff;
+            }
+
+            const int length = isFd
+                ? dlcToLength(quint8(raw[8]))
+                : qMin<int>(raw[8], 8);
+            const int timestampOffset = isFd ? 76 : 20;
+            CanfdFrame frame;
+            frame.id = canId;
+            frame.len = quint8(length);
+            frame.flags = (flags & kFlagBrs) ? 1U : 0U;
+            frame.channel = 0;
+            frame.isFd = isFd;
+            const quint32 rawTimestamp =
+                readLe32(packet.constData() + timestampOffset);
+            frame.timestampUs = pimpl->timestamp.extend(rawTimestamp);
+            frame.timestampEpochMs =
+                deviceUsToEpochMs(qint64(frame.timestampUs));
+            frame.data = QByteArray(packet.constData() + 12, length);
+            frames.append(frame);
+        }
     }
     return {};
 }
