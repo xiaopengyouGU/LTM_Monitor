@@ -14,7 +14,7 @@ class TestCanfdController : public CanfdController
 public:
     TestCanfdController() : CanfdController(0) {}
 
-    qint64 epochMs(qint64 timestampUs)
+    qint64 epochMs(quint64 timestampUs)
     {
         return deviceUsToEpochMs(timestampUs);
     }
@@ -221,10 +221,15 @@ void CanfdControllerPluginTest::calibratesFixedDeviceTimestamp()
 {
     const qint64 beforeMs = QDateTime::currentMSecsSinceEpoch();
     const qint64 deviceUs = 100000000500LL;
+    const quint64 highDeviceUs = 0xFFFFFFED131F5720ULL;
 
     TestCanfdController controller;
     const qint64 epochMs = controller.epochMs(deviceUs);
     QVERIFY(qAbs(epochMs - beforeMs) < 2000);
+
+    TestCanfdController highController;
+    const qint64 highEpochMs = highController.epochMs(highDeviceUs);
+    QVERIFY(qAbs(highEpochMs - beforeMs) < 2000);
 }
 
 QTEST_MAIN(CanfdControllerPluginTest)

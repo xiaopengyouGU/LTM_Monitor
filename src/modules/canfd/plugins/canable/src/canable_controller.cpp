@@ -710,7 +710,7 @@ QString CanableController::receive(int channel, QList<CanfdFrame> &frames)
                 readLe32(packet.constData() + timestampOffset);
             frame.timestampUs = pimpl->timestamp.extend(rawTimestamp);
             frame.timestampEpochMs =
-                deviceUsToEpochMs(qint64(frame.timestampUs));
+                deviceUsToEpochMs(frame.timestampUs);
             frame.data = QByteArray(packet.constData() + 12, length);
             frames.append(frame);
         }

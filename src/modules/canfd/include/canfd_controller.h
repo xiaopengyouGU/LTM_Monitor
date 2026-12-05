@@ -93,7 +93,7 @@ protected:
     static QByteArray packTiming(const CanfdBitTiming &timing);
 
     // 设备相对微秒只在首次调用时校准到主机 epoch 毫秒。
-    qint64 deviceUsToEpochMs(qint64 timestampUs);
+    qint64 deviceUsToEpochMs(quint64 timestampUs);
     void resetEpochCalibration();
 
     explicit CanfdController(int vendor, QObject *parent = nullptr);

@@ -141,15 +141,16 @@ QString CanfdController::preparePayload(CanfdFrame &frame)
     return {};
 }
 
-qint64 CanfdController::deviceUsToEpochMs(qint64 timestampUs)
+qint64 CanfdController::deviceUsToEpochMs(quint64 timestampUs)
 {
-    if (timestampUs <= 0)
+    if (timestampUs == 0)
         return 0;
+    const qint64 timestampMs = qint64(timestampUs / 1000);
     if (!m_deviceOffsetReady) {
-        m_epochOffsetMs = QDateTime::currentMSecsSinceEpoch() - timestampUs / 1000;
+        m_epochOffsetMs = QDateTime::currentMSecsSinceEpoch() - timestampMs;
         m_deviceOffsetReady = true;
     }
-    return timestampUs / 1000 + m_epochOffsetMs;
+    return timestampMs + m_epochOffsetMs;
 }
 
 void CanfdController::resetEpochCalibration()

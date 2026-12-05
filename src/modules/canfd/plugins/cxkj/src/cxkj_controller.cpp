@@ -387,8 +387,7 @@ QString CxkjController::receive(int channel, QList<CanfdFrame> &frames)
 
     // 创芯驱动返回设备启动后的相对微秒。
     for (CanfdFrame &frame : frames) {
-        const qint64 timestampUs = qint64(frame.timestampUs);
-        frame.timestampEpochMs = deviceUsToEpochMs(timestampUs);
+        frame.timestampEpochMs = deviceUsToEpochMs(frame.timestampUs);
     }
     pimpl->rxTotal += uint32_t(frames.size());
     return {};

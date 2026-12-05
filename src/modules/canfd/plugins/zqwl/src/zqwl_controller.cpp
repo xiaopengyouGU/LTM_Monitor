@@ -390,10 +390,10 @@ QString ZqwlController::receive(int channel, QList<CanfdFrame> &frames)
 
     // 该 zlgcan.dll 实际返回主机 epoch 毫秒（头文件注释与实际行为不一致）。
     for (CanfdFrame &frame : frames) {
-        const qint64 epochMs = qint64(frame.timestampUs);
+        const quint64 epochMs = frame.timestampUs;
         if (epochMs > 0) {
-            frame.timestampUs = uint64_t(epochMs * 1000);
-            frame.timestampEpochMs = epochMs;
+            frame.timestampUs = epochMs * 1000;
+            frame.timestampEpochMs = qint64(epochMs);
         } else {
             frame.timestampUs = 0;
             frame.timestampEpochMs = 0;

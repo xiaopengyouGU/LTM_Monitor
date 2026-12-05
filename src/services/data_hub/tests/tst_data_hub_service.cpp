@@ -18,6 +18,7 @@ private slots:
     void startsAndStopsOwnedTransports();
     void emitsOneCompleteChannelBatch();
     void usesTransportSpecificTimeSteps();
+    void keepsUnsignedCanfdDeviceTimestamps();
     void keepsSourceSwitchTimestampsMonotonic();
     void batchesChannelSamplesWithinWindow();
     void decodesFragmentedVofaJustFloat();
@@ -107,6 +108,52 @@ void DHubServiceTest::usesTransportSpecificTimeSteps()
     QCOMPARE(serialSpy.count(), 2);
     QCOMPARE(serialTimes.size(), 2);
     QVERIFY(serialTimes.at(1) - serialTimes.at(0) >= 0.0025);
+}
+
+void DHubServiceTest::keepsUnsignedCanfdDeviceTimestamps()
+{
+    const float values[] = {1.0f};
+    QByteArray payload(int(sizeof(values)), Qt::Uninitialized);
+    std::memcpy(payload.data(), values, sizeof(values));
+
+    LtmProtocol encoder;
+    const QByteArray ltmFrame =
+        encoder.package(Data_Channel_ALL, payload);
+    const quint64 firstTimestamp = 0xFFFFFFED131F5720ULL;
+
+    DHubWorker hub;
+    QSignalSpy spy(&hub, &DHubWorker::channelDataReady);
+    QList<CanfdFrame> frames;
+    for (quint64 offset : {quint64(0), quint64(1000), quint64(2000),
+                           quint64(3000)}) {
+        CanfdFrame frame;
+        frame.id = LTM_CANFD_SEND_ID;
+        frame.len = quint8(ltmFrame.size());
+        frame.timestampUs = firstTimestamp + offset;
+        frame.data = ltmFrame;
+        frames.append(frame);
+    }
+
+    QList<double> times;
+    const auto collect = [&]() {
+        const QList<ChannelData> batch =
+            qvariant_cast<QList<ChannelData>>(spy.takeFirst().at(0));
+        times.append(batch.first().times);
+    };
+
+    hub.do_canfdDataUpdated(frames.mid(0, 3));
+    QTRY_COMPARE_WITH_TIMEOUT(spy.count(), 1, 500);
+    collect();
+
+    QTest::qWait(16);
+    hub.do_canfdDataUpdated({frames.last()});
+    QTRY_COMPARE_WITH_TIMEOUT(spy.count(), 1, 500);
+    collect();
+
+    QCOMPARE(times.size(), 4);
+    QVERIFY(qAbs(times.at(1) - times.at(0) - 0.001) < 1e-9);
+    QVERIFY(qAbs(times.at(2) - times.at(1) - 0.001) < 1e-9);
+    QVERIFY(qAbs(times.at(3) - times.at(2) - 0.001) < 1e-9);
 }
 
 void DHubServiceTest::keepsSourceSwitchTimestampsMonotonic()

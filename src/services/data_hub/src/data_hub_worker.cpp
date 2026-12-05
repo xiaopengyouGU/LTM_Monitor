@@ -177,7 +177,7 @@ public:
     static constexpr int CANFD_DRAIN_THRESHOLD = 128;      // 缓冲达到该数量立即排水（应对突发）
     static constexpr int CANFD_DRAIN_MS = 32;              // 排水定时器周期（应对涓流）
     static constexpr int CHANNEL_BATCH_MS = 15;            // 通道数据聚合周期
-    static constexpr qint64 CANFD_STALE_US = 1000000;       // 积压帧阈值：与最新帧时间戳差 >1s 视为历史积压
+    static constexpr quint64 CANFD_STALE_US = 1000000;      // 积压帧阈值：与最新帧时间戳差 >1s 视为历史积压
     static constexpr double SERIAL_MIN_DELTA_MS = 2.5;
     static constexpr double NETWORK_MIN_DELTA_MS = 1.0;
     static constexpr double EXTERNAL_STREAM_GAP_SEC = 1.0;
@@ -206,7 +206,7 @@ public:
     void do_canfdFramesSent(const QList<CanfdFrame> &frames);
     void do_canfdDrain();                                       // 排水：解码并写入图表
     void appendCanfdFrame(const CanfdFrame &frame, int &dropped);
-    void handleLtmFrame(uint8_t type, const QByteArray &data, qint64 canfdTsUs = -1, bool ethernetSource = false);  // LTM 帧统一处理；网口使用独立主机时间基准
+    void handleLtmFrame(uint8_t type, const QByteArray &data, quint64 canfdTsUs = 0, bool ethernetSource = false);  // LTM 帧统一处理；网口使用独立主机时间基准
     double nextHostFrameTime(bool ethernetSource, double nowMs);
     void appendChannelSample(int channel, double time, double value);
     void maybeFlushChannelBatch(double nowMs);
@@ -230,8 +230,8 @@ public:
     int                 m_canCount = 0;
     int                 m_canDrainHead = 0;
     int                 m_canDrainCount = 0;
-    qint64              m_canBufMaxTs = 0;
-    qint64              m_canDrainMaxTs = 0;
+    quint64             m_canBufMaxTs = 0;
+    quint64             m_canDrainMaxTs = 0;
     QTimer             *m_canDrainTimer = nullptr;
     LtmProtocol         ltmCanfd;          // LTM-over-CANFD：0x100 载荷重组解析（components 公共组件）
     LtmProtocol         ltmSerial;         // 串口 LTM 帧解析（上层组合点）
@@ -251,6 +251,8 @@ public:
     bool                m_ethernetOnline = false;
     double              m_timeBaseMs = 0.0;    // DataHub 所有数据源共用的单调时间基准
     double              m_canfdTimeOffsetSec = 0.0;
+    quint64             m_canfdBaseUs = 0;
+    qint64              m_canfdLastRelUs = 0;
     bool                m_canfdTimeInitialized = false;
 
     // 节流/时间状态
@@ -662,7 +664,9 @@ void DHubWorker::do_canfdFramesSent(const QList<CanfdFrame> &frames)
 // ============================================================
 // 私有实现细节
 // ============================================================
-void DHubWorker::Private::handleLtmFrame(uint8_t type, const QByteArray &data, qint64 canfdTsUs, bool ethernetSource)
+void DHubWorker::Private::handleLtmFrame(
+    uint8_t type, const QByteArray &data, quint64 canfdTsUs,
+    bool ethernetSource)
 {
     switch (type)
     {
@@ -679,18 +683,32 @@ void DHubWorker::Private::handleLtmFrame(uint8_t type, const QByteArray &data, q
                 m_channelValues[i] = values[i];
 
             // 帧时间戳：
-            //   CAN-FD（canfdTsUs >= 0）：设备 µs 时间轴对齐到 DataHub 单调时钟
+            //   CAN-FD（canfdTsUs > 0）：设备 µs 时间轴对齐到 DataHub 单调时钟
             //   串口/网口：设置最小推进量，避免同一时刻到达的帧时间轴重叠
             double frameTime;
-            if (canfdTsUs >= 0) {
+            if (canfdTsUs > 0) {
+                const double elapsedSec = (ts_now - m_timeBaseMs) / 1000.0;
                 if (!m_canfdTimeInitialized) {
-                    m_canfdTimeOffsetSec =
-                        (ts_now - m_timeBaseMs) / 1000.0
-                        - double(canfdTsUs) / 1e6;
+                    m_canfdBaseUs = canfdTsUs;
+                    m_canfdLastRelUs = 0;
+                    m_canfdTimeOffsetSec = elapsedSec;
                     m_canfdTimeInitialized = true;
+                } else if (canfdTsUs < m_canfdBaseUs) {
+                    const double lastOutputSec =
+                        m_canfdTimeOffsetSec
+                        + double(m_canfdLastRelUs) / 1e6;
+                    m_canfdBaseUs = canfdTsUs;
+                    m_canfdLastRelUs = 0;
+                    m_canfdTimeOffsetSec =
+                        qMax(elapsedSec, lastOutputSec);
                 }
-                frameTime = double(canfdTsUs) / 1e6
-                            + m_canfdTimeOffsetSec;
+
+                const quint64 relativeUs =
+                    canfdTsUs - m_canfdBaseUs;
+                m_canfdLastRelUs =
+                    qMax(qint64(relativeUs), m_canfdLastRelUs);
+                frameTime = m_canfdTimeOffsetSec
+                            + double(m_canfdLastRelUs) / 1e6;
             } else {
                 frameTime = nextHostFrameTime(ethernetSource, ts_now);
             }
@@ -910,7 +928,7 @@ void DHubWorker::Private::do_ethernetDataUpdated(const QByteArray &bytes)
     uint8_t type;
     QByteArray data;
     while (ltmEthernet.process(type, data))
-        handleLtmFrame(type, data, -1, true);
+        handleLtmFrame(type, data, 0, true);
 }
 
 /********************************** CAN-FD 中转 ************************************/
@@ -929,8 +947,8 @@ void DHubWorker::Private::appendCanfdFrame(
         m_canBuf[index] = frame;
         ++m_canCount;
     }
-    if ((qint64)frame.timestampUs > m_canBufMaxTs)
-        m_canBufMaxTs = (qint64)frame.timestampUs;
+    if (frame.timestampUs > m_canBufMaxTs)
+        m_canBufMaxTs = frame.timestampUs;
 }
 
 void DHubWorker::Private::clearCanfd()
@@ -946,6 +964,8 @@ void DHubWorker::Private::clearCanfd()
     m_canTxBuf.clear();
     m_canDrainTimer->stop();
     m_canfdTimeOffsetSec = 0.0;
+    m_canfdBaseUs = 0;
+    m_canfdLastRelUs = 0;
     m_canfdTimeInitialized = false;
 }
 
@@ -1004,14 +1024,16 @@ void DHubWorker::Private::do_canfdDrain()
     }
 
     // 积压帧过滤：入队时已维护批次最新时间戳，这里直接过滤陈旧 LTM 帧。
-    const qint64 maxTs = m_canDrainMaxTs;
+    const quint64 maxTs = m_canDrainMaxTs;
 
     for (int i = 0; i < m_canDrainCount; ++i) {
         int index = m_canDrainHead + i;
         if (index >= CANFD_BUF_MAX)
             index -= CANFD_BUF_MAX;
         const CanfdFrame &frame = m_canDrainBuf[index];
-        if (maxTs > 0 && frame.timestampUs > 0 && (maxTs - (qint64)frame.timestampUs) > CANFD_STALE_US)
+        if (maxTs > 0 && frame.timestampUs > 0
+            && frame.timestampUs < maxTs
+            && maxTs - frame.timestampUs > CANFD_STALE_US)
             continue;                           // 历史积压帧：丢弃（图表路径）
         // LTM-over-CANFD：0x101 上行帧载荷 = LTM 帧字节流（电机上报）
         // （可跨帧分片，LtmProtocol 按帧头/长度自动重组）
@@ -1020,7 +1042,7 @@ void DHubWorker::Private::do_canfdDrain()
             uint8_t ltmType;
             QByteArray ltmData;
             while (ltmCanfd.process(ltmType, ltmData))
-                handleLtmFrame(ltmType, ltmData, (qint64)frame.timestampUs);   // CAN-FD 用设备 µs 时间戳
+                handleLtmFrame(ltmType, ltmData, frame.timestampUs);   // CAN-FD 用设备 µs 时间戳
             continue;                               // 普通 CAN-FD 框不参与 LTM 通道解析
         }
         // 普通 CAN-FD 帧只进入表格；图表通道由 LTM-over-CANFD 或插件显式发布。

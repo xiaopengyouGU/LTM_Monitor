@@ -415,8 +415,7 @@ QString PcanController::receive(int channel, QList<CanfdFrame> &frames)
         frame.channel = quint8(channel);
         frame.isFd = (message.MSGTYPE & PCAN_MESSAGE_FD) != 0;
         frame.timestampUs = timestampUs;
-        frame.timestampEpochMs =
-            deviceUsToEpochMs(qint64(timestampUs));
+        frame.timestampEpochMs = deviceUsToEpochMs(timestampUs);
         frame.data = QByteArray(
             reinterpret_cast<const char *>(message.DATA), frame.len);
         frames.append(frame);
