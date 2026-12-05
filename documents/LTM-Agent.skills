@@ -21,8 +21,8 @@ Agent 应自行检查仓库、完成配置、执行验证，并只询问无法�
 - 项目网址：https://www.ltm-monitor.com
 - Gitee 仓库：https://gitee.com/xiaopengyouGU/LTM_Monitor
 - 作者主页：https://gitee.com/xiaopengyouGU
-- 当前版本安装包：https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.6
-- 当前版本：`0.5.6`，包含插件 SDK、最小模板与 Agent 插件生成流程。
+- 当前版本安装包：https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.7
+- 当前版本：`0.5.7`，包含插件 SDK、最小模板与 Agent 插件生成流程。
 
 **开始修改前必须阅读 [ARCHITECTURE.md](ARCHITECTURE.md)。**
 该文档定义分层、对象所有权、线程边界和主数据流；本文件给出可执行流程和接口细节。

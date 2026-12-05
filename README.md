@@ -8,8 +8,8 @@
 
 ## 安装包
 
-当前版本 **v0.5.6**（2026-12-03），安装包见 [**安装包下载**](https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.6)（Windows 64 位，MIT 开源）。
-V0.5.6 修复安装包遗漏 CAN-FD Controller 的问题，并保留 V0.5.5 的 Controller、频谱谐波分析与 Agent 数据注入口更新。
+当前版本 **v0.5.7**（2026-12-05），安装包见 [**安装包下载**](https://gitee.com/xiaopengyouGU/LTM_Monitor/releases/tag/LTM_Monitor_V0.5.7)（Windows 64 位，MIT 开源）。
+V0.5.7 修复创芯科技高位置设备时间戳导致的曲线加速，并完善 CANable/CandleLight 的 USB 分片帧重组。
 上位机配置、MCU 接入与二次开发可使用 [**Agent Skills**](documents/LTM-Agent.skills)。
 源码仓库：[Gitee](https://gitee.com/xiaopengyouGU/LTM_Monitor) / [GitHub](https://github.com/xiaopengyouGU/LTM_Monitor)。
 
@@ -17,7 +17,13 @@ V0.5.6 修复安装包遗漏 CAN-FD Controller 的问题，并保留 V0.5.5 的 
 **关于… → 检查更新** 手动检查。确认后程序退出、更新器接管，只下载有变化的组件（通常 2MB 左右），
 不需要重新下载完整安装包。
 
-## 本版要点（V0.5.6）
+## 本版要点（V0.5.7）
+
+- **创芯科技时间戳修复**：CAN-FD 设备微秒时间戳全程按无符号值处理，DataHub 只计算相对时间差；高位设备时间戳不再被误判为无效，也不会回退到 `2.5ms` 串口时基。
+- **CANable/CandleLight 分片帧修复**：完整重组 Full-Speed USB 传输拆分的 80B CAN-FD 帧和 24B 经典 CAN 帧，避免将 16B 续片误报为异常帧。
+- **回归覆盖**：加入创芯截图原始时间戳和 1kHz 连续帧注入测试，验证相邻时间差保持 `1ms`。
+
+## V0.5.6 要点
 
 - **安装包补齐 CAN-FD Controller**：修正发布脚本，完整打入智嵌物联、创芯科技、PEAK PCAN 与 CANable / CandleLight 插件及厂商 DLL。
 - **CANable / CandleLight**：新增 gs_usb Controller，支持 CAN-FD 80B 时间戳帧和 32→64 位时间戳回绕。
