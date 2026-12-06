@@ -565,18 +565,8 @@ bool CanableController::isOpen() const
 
 bool CanableController::isActive()
 {
-    if (!pimpl->open || pimpl->deviceLost || !pimpl->handle)
-        return false;
-
-    QByteArray currentTimestamp(4, '\0');
-    const int result = pimpl->controlIn(
-        6, 0, 0, currentTimestamp, 100);
-    if (result != currentTimestamp.size()) {
-        pimpl->deviceLost = true;
-        return false;
-    }
-    pimpl->timestamp.extend(readLe32(currentTimestamp.constData()));
-    return true;
+    // 接收轮询本身会通过 bulkTransfer 发现断线，避免控制端点查询打断高频接收。
+    return pimpl->open && !pimpl->deviceLost && pimpl->handle;
 }
 
 int CanableController::channelCount() const
