@@ -1,10 +1,10 @@
-# LTM-Monitor – 面向嵌入式与电机控制的开放式监控调试平台
+# LTM-Monitor – 开放式监控调试平台
 
-**面向嵌入式设备和电机控制场景的、可由人和 AI 共同扩展的开放式监控、调试与自动化平台。**
+**AI 与插件集成，面向嵌入式与电机控制等多场景的开放式监控、调试与自动化平台。**
 
 基于 **Qt 6** 开发，支持串口 / **网口（Ethernet TCP）** / CAN / CAN-FD / **LTM-over-CANFD** 通讯、
 1000Hz 实时动态曲线（波形 / 频谱 / 波形+频谱 / XY / 四宫格）、最大支持 32 通道、在线 PID 调参、
-**IAP/UDS 双通道烧录**、CSV 数据导出与**在线更新**。
+**IAP/UDS 双通道烧录**、CSV 数据导出与**在线更新**、原生支持Agent API 接入操作。
 
 ## 安装包
 
@@ -22,29 +22,6 @@ V0.5.7 修复创芯科技高位置设备时间戳导致的曲线加速，并完�
 - **创芯科技时间戳修复**：CAN-FD 设备微秒时间戳全程按无符号值处理，DataHub 只计算相对时间差；高位设备时间戳不再被误判为无效，也不会回退到 `2.5ms` 串口时基。
 - **CANable/CandleLight 分片帧修复**：完整重组 Full-Speed USB 传输拆分的 80B CAN-FD 帧和 24B 经典 CAN 帧，避免将 16B 续片误报为异常帧。
 - **回归覆盖**：加入创芯截图原始时间戳和 1kHz 连续帧注入测试，验证相邻时间差保持 `1ms`。
-
-## V0.5.6 要点
-
-- **安装包补齐 CAN-FD Controller**：修正发布脚本，完整打入智嵌物联、创芯科技、PEAK PCAN 与 CANable / CandleLight 插件及厂商 DLL。
-- **CANable / CandleLight**：新增 gs_usb Controller，支持 CAN-FD 80B 时间戳帧和 32→64 位时间戳回绕。
-- **PEAK PCAN**：新增 PCAN-Basic CAN-FD Controller，沿用现有仲裁段/数据段波特率配置。
-- **统一 Controller 能力**：DLC、位时序与单次接收上限收敛到公共层；CANable/PCAN 每次最多接收 64 帧。
-- **频谱分析**：FFT 曲线上叠加 H1～H13 柱谱，显示谐波占比、基频和 THD；频率轴按实际谐波自动缩放。
-- **Agent 数据入口**：新增多样点时间轴注入 API，可直接向曲线和 API 消费者发布同步数据。
-- **工程精简**：移除未进入运行路径的 `DataMap`、`ChartMap` 和 `MapTable`。
-
-## V0.5.3 要点（CAN-FD 取数链路）
-
-- **CAN-FD 取数策略**：普通采集使用 `20ms + CoarseTimer`；升级模式使用 `3ms + PreciseTimer`。
-  每轮排空驱动接收缓存，1kHz 遥测仍保留完整的 1ms 样本间隔。
-- **时间戳归一化**：智嵌实际返回主机 epoch 毫秒，转换为微秒；创芯返回设备相对微秒，
-  由 Controller 基类校准显示用 epoch。
-- **在线诊断**：约每 1s 检查一次设备在线状态和通道错误；不自动重连、不自动重启设备、
-  不自动复位通道，恢复由用户重新打开设备完成。
-- **跨厂商兼容**：`CanfdController` 是插件接口，`vendor` 选择对应 Controller
-  插件；周立功与创芯适配分别直接调用自己的厂商运行库。
-
-详情见 [Agent Skills · CAN-FD](documents/LTM-Agent.skills) 一节。
 
 ## 软件界面
 
@@ -159,9 +136,10 @@ python script.py -i   # Release 构建与安装
 
 本仓库分层授权，按目录区分：
 
-| 路径 | 许可证 | 说明 |
-| --- | --- | --- |
-| `src/`、`CMakeLists.txt`、`script.py`、`documents/`、`plugins/` | **MIT** | 上位机与插件本体，全文见根目录 [`LICENSE`](LICENSE) |
-| `examples/` | **MIT** | 协议本体与全部下位机侧示例（`protocol/`、`STM32/`、`Renesas/`、`BootLoader/`），全文见 [`examples/LICENSE`](examples/LICENSE) |
-| 安装包工程（本仓库 `installer_project` 分支） | **MIT** | 安装器配置、组件定义与发布脚本；安装向导中的 `license.txt` 应与根目录 MIT 许可证一致 |
-| `src/**/third_party/` | 各自许可 | QCustomPlot（GPLv3）、spdlog（MIT）、ZLG zcan 厂商 SDK（随厂商授权） |
+
+| 路径                                                            | 许可证   | 说明                                                                                                                          |
+| --------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `src/`、`CMakeLists.txt`、`script.py`、`documents/`、`plugins/` | **MIT**  | 上位机与插件本体，全文见根目录[`LICENSE`](LICENSE)                                                                            |
+| `examples/`                                                     | **MIT**  | 协议本体与全部下位机侧示例（`protocol/`、`STM32/`、`Renesas/`、`BootLoader/`），全文见 [`examples/LICENSE`](examples/LICENSE) |
+| 安装包工程（本仓库`installer_project` 分支）                    | **MIT**  | 安装器配置、组件定义与发布脚本；安装向导中的`license.txt` 应与根目录 MIT 许可证一致                                           |
+| `src/**/third_party/`                                           | 各自许可 | QCustomPlot（GPLv3）、spdlog（MIT）、ZLG zcan 厂商 SDK（随厂商授权）                                                          |
